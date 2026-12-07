@@ -16,6 +16,7 @@ import java8.nio.file.StandardOpenOption
 import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
+import me.zhanghai.android.files.util.withInterruptCleared
 import java.io.IOException
 
 internal object ForeignCopyMove {
@@ -60,20 +61,22 @@ internal object ForeignCopyMove {
                         )
                         successful = true
                     } finally {
-                        try {
-                            outputStream.close()
-                        } catch (e: IOException) {
-                            // A failed write may only be reported now.
-                            successful = false
-                            throw e
-                        } finally {
-                            if (!successful) {
-                                try {
-                                    target.deleteIfExists()
-                                } catch (e: IOException) {
-                                    e.printStackTrace()
-                                } catch (e: UnsupportedOperationException) {
-                                    e.printStackTrace()
+                        withInterruptCleared {
+                            try {
+                                outputStream.close()
+                            } catch (e: IOException) {
+                                // A failed write may only be reported now.
+                                successful = false
+                                throw e
+                            } finally {
+                                if (!successful) {
+                                    try {
+                                        target.deleteIfExists()
+                                    } catch (e: IOException) {
+                                        e.printStackTrace()
+                                    } catch (e: UnsupportedOperationException) {
+                                        e.printStackTrace()
+                                    }
                                 }
                             }
                         }

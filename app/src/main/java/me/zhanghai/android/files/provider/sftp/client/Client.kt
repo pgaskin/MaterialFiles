@@ -10,6 +10,7 @@ import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
 import me.zhanghai.android.files.util.findCauseByClass
+import me.zhanghai.android.files.util.withInterruptCleared
 import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
@@ -129,27 +130,23 @@ object Client {
                     }
                     successful = supported
                 } finally {
-                    // Waiting for a response fails right away on an interrupted thread, which
-                    // would leave the partial target behind when cancelled.
-                    val interrupted = Thread.interrupted()
-                    try {
-                        targetFile.close()
-                    } catch (e: IOException) {
-                        if (successful) {
-                            successful = false
-                            throw e
-                        }
-                        e.printStackTrace()
-                    } finally {
-                        if (!successful) {
-                            try {
-                                client.rm(target.remotePath)
-                            } catch (e: IOException) {
-                                e.printStackTrace()
+                    withInterruptCleared {
+                        try {
+                            targetFile.close()
+                        } catch (e: IOException) {
+                            if (successful) {
+                                successful = false
+                                throw e
                             }
-                        }
-                        if (interrupted) {
-                            Thread.currentThread().interrupt()
+                            e.printStackTrace()
+                        } finally {
+                            if (!successful) {
+                                try {
+                                    client.rm(target.remotePath)
+                                } catch (e: IOException) {
+                                    e.printStackTrace()
+                                }
+                            }
                         }
                     }
                 }

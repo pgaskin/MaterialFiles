@@ -18,6 +18,7 @@ import me.zhanghai.android.files.provider.common.newOutputStream
 import me.zhanghai.android.files.provider.sftp.client.Client
 import me.zhanghai.android.files.provider.sftp.client.ClientException
 import me.zhanghai.android.files.util.enumSetOf
+import me.zhanghai.android.files.util.withInterruptCleared
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
@@ -211,18 +212,20 @@ internal object SftpCopyMove {
                 )
                 successful = true
             } finally {
-                try {
-                    targetOutputStream.close()
-                } catch (e: IOException) {
-                    // A failed write may only be reported now.
-                    successful = false
-                    throw ClientException(e).toFileSystemException(target.toString())
-                } finally {
-                    if (!successful) {
-                        try {
-                            Client.remove(target)
-                        } catch (e: ClientException) {
-                            e.printStackTrace()
+                withInterruptCleared {
+                    try {
+                        targetOutputStream.close()
+                    } catch (e: IOException) {
+                        // A failed write may only be reported now.
+                        successful = false
+                        throw ClientException(e).toFileSystemException(target.toString())
+                    } finally {
+                        if (!successful) {
+                            try {
+                                Client.remove(target)
+                            } catch (e: ClientException) {
+                                e.printStackTrace()
+                            }
                         }
                     }
                 }
