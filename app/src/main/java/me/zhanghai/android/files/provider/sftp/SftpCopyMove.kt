@@ -214,6 +214,8 @@ internal object SftpCopyMove {
                 try {
                     targetOutputStream.close()
                 } catch (e: IOException) {
+                    // A failed write may only be reported now.
+                    successful = false
                     throw ClientException(e).toFileSystemException(target.toString())
                 } finally {
                     if (!successful) {

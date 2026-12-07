@@ -181,6 +181,11 @@ class FileProvider : ContentProvider() {
         if (path.canOpenDirectly(modeBits)) {
             return ParcelFileDescriptor.open(path.toFile(), modeBits)
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+            && modeBits != ParcelFileDescriptor.MODE_READ_ONLY) {
+            // Fail before opening the file, which may create or truncate it.
+            throw FileNotFoundException("Mode $mode isn't supported before Android 8")
+        }
         val options = modeBits.toOpenOptions()
         val channel = try {
             // Strict mode thread policy is passed through binder, but some apps (notably music
@@ -298,6 +303,8 @@ class FileProvider : ContentProvider() {
                 val channelSize = try {
                     channel.read(buffer)
                 } catch (e: IOException) {
+                    // Where the channel is at after a failure is unknown.
+                    this.offset = -1
                     throw e.toErrnoException()
                 }
                 if (channelSize == -1) {
@@ -323,6 +330,8 @@ class FileProvider : ContentProvider() {
             return try {
                 channel.write(buffer)
             } catch (e: IOException) {
+                // Where the channel is at after a failure is unknown.
+                this.offset = -1
                 throw e.toErrnoException()
             }.also { this.offset += it.toLong() }
         }
@@ -352,7 +361,7 @@ class FileProvider : ContentProvider() {
             }
             try {
                 channel.close()
-            } catch (e: IOException) {
+            } catch (e: Exception) {
                 e.printStackTrace()
             }
             released = true

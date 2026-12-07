@@ -10,6 +10,7 @@ import me.zhanghai.android.files.provider.common.ForceableChannel
 import me.zhanghai.android.files.util.closeSafe
 import me.zhanghai.android.files.util.findCauseByClass
 import net.schmizz.concurrent.Promise
+import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.PacketType
 import net.schmizz.sshj.sftp.RemoteFile
 import net.schmizz.sshj.sftp.RemoteFileAccessor
@@ -31,7 +32,8 @@ class FileByteChannel(
     // Whether a write waits for its acknowledgement, for when the caller can't be told about a
     // failed write later.
     private val isSync: Boolean,
-    private val limits: Limits
+    private val limits: Limits,
+    private val sender: RequestSender
 ) : ForceableChannel, SeekableByteChannel {
     private val engine = RemoteFileAccessor.getRequester(file)
 
@@ -114,7 +116,7 @@ class FileByteChannel(
             var offset = if (isAppend) {
                 if (appendPosition == -1L) {
                     awaitWrites(0)
-                    appendPosition = file.length()
+                    appendPosition = fetchSize()
                 }
                 appendPosition
             } else {
@@ -139,26 +141,22 @@ class FileByteChannel(
             while (dataOffset < dataEnd) {
                 awaitWrites(MAX_PENDING_WRITES - 1)
                 val length = (dataEnd - dataOffset).coerceAtMost(limits.writeLength)
-                // The data is copied into the request before this returns.
-                pendingWrites += try {
-                    RemoteFileAccessor.asyncWrite(file, offset, data, dataOffset, length)
-                } catch (e: IOException) {
-                    // The request may have been sent partially, for example when interrupted
-                    // while waiting for the server to accept more data. Nothing sent after that
-                    // would be understood, so fail everything on this session right away.
-                    engine.closeSafe()
-                    throw e
-                }
+                pendingWrites += sender.request(
+                    RemoteFileAccessor.newRequest(file, PacketType.WRITE)
+                        .putUInt64(offset)
+                        .putString(data, dataOffset, length)
+                )
                 dataOffset += length
                 offset += length
             }
             pendingWritesEnd = offset
+            if (isSync) {
+                // The position must stay where it was if the write turns out to have failed.
+                awaitWrites(0)
+            }
             position = offset
             if (isAppend) {
                 appendPosition = offset
-            }
-            if (isSync) {
-                awaitWrites(0)
             }
             remaining
         }
@@ -168,7 +166,7 @@ class FileByteChannel(
         io {
             if (isAppend) {
                 awaitWrites(0)
-                position = file.length()
+                position = fetchSize()
             }
             position
         }
@@ -191,7 +189,7 @@ class FileByteChannel(
     override fun size(): Long =
         io {
             awaitWrites(0)
-            file.length()
+            fetchSize()
         }
 
     @Throws(IOException::class)
@@ -199,11 +197,15 @@ class FileByteChannel(
         require(size >= 0)
         io {
             awaitWrites(0)
-            if (size >= file.length()) {
+            if (size >= fetchSize()) {
                 return@io
             }
             clearReads()
-            file.setLength(size)
+            val attributes = FileAttributes.Builder().withSize(size).build()
+            val request = RemoteFileAccessor.newRequest(file, PacketType.FSETSTAT)
+                .putFileAttributes(attributes)
+            sender.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+                .ensureStatusPacketIsOK()
             position = position.coerceAtMost(size)
             appendPosition = -1
         }
@@ -217,7 +219,7 @@ class FileByteChannel(
             if (engine.supportsServerExtension("fsync", "openssh.com")) {
                 val request = engine.newExtendedRequest("fsync@openssh.com")
                     .putString(RemoteFileAccessor.getHandle(file))
-                engine.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+                sender.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
                     .ensureStatusPacketIsOK()
             }
         }
@@ -240,7 +242,10 @@ class FileByteChannel(
                 exception = e
             }
             try {
-                file.close()
+                // The handle has to be closed even if this thread is interrupted.
+                sender.request(RemoteFileAccessor.newRequest(file, PacketType.CLOSE), false)
+                    .retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+                    .ensureStatusPacketIsOK()
             } catch (e: IOException) {
                 // NO_SUCH_FILE is returned when canceling an in-progress copy to SFTP server.
                 if (!(e is SFTPException && e.statusCode == Response.StatusCode.NO_SUCH_FILE)) {
@@ -367,8 +372,20 @@ class FileByteChannel(
     }
 
     @Throws(IOException::class)
-    private fun sendRead(offset: Long, length: Int, shortLength: Int): ReadChunk =
-        ReadChunk(offset, length, shortLength, RemoteFileAccessor.asyncRead(file, offset, length))
+    private fun sendRead(offset: Long, length: Int, shortLength: Int): ReadChunk {
+        val request = RemoteFileAccessor.newRequest(file, PacketType.READ)
+            .putUInt64(offset)
+            .putUInt32FromInt(length)
+        return ReadChunk(offset, length, shortLength, sender.request(request))
+    }
+
+    @Throws(IOException::class)
+    private fun fetchSize(): Long =
+        sender.request(RemoteFileAccessor.newRequest(file, PacketType.FSTAT))
+            .retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+            .ensurePacketTypeIs(PacketType.ATTRS)
+            .readFileAttributes()
+            .size
 
     private fun seekReads(newPosition: Long) {
         val start = (readBackChunks.firstOrNull() ?: readChunks.firstOrNull())?.offset

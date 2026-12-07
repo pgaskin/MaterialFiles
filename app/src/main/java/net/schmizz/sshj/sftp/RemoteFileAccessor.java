@@ -20,11 +20,10 @@ public class RemoteFileAccessor {
         return file.asyncRead(offset, length);
     }
 
+    // A request that starts with the handle of the file.
     @NonNull
-    public static Promise<Response, SFTPException> asyncWrite(@NonNull RemoteFile file, long offset,
-                                                              @NonNull byte[] data, int dataOffset,
-                                                              int length) throws IOException {
-        return file.asyncWrite(offset, data, dataOffset, length);
+    public static Request newRequest(@NonNull RemoteFile file, @NonNull PacketType type) {
+        return file.newRequest(type);
     }
 
     @NonNull
