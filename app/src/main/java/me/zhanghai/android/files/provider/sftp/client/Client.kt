@@ -16,6 +16,7 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
+import net.schmizz.sshj.sftp.PacketType
 import net.schmizz.sshj.sftp.RemoteFile
 import net.schmizz.sshj.sftp.RemoteFileAccessor
 import net.schmizz.sshj.sftp.Response
@@ -201,13 +202,25 @@ object Client {
         sync: Boolean
     ): SeekableByteChannel {
         val fileClient = getFileClient(path.authority)
+        val engine = fileClient.client.sftpEngine
         val file = try {
-            fileClient.client.open(path.remotePath, flags, attributes)
+            // Same as SFTPEngine.open(), but sent by the sender.
+            val request = engine.newRequest(PacketType.OPEN)
+                .putString(path.remotePath, engine.subsystem.remoteCharset)
+                .putUInt32FromInt(OpenMode.toMask(flags))
+                .putFileAttributes(attributes)
+            val handle = fileClient.sender.request(request)
+                .retrieve(engine.timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .ensurePacketTypeIs(PacketType.HANDLE)
+                .readBytes()
+            RemoteFile(engine, path.remotePath, handle)
         } catch (e: IOException) {
             throw ClientException(e)
         }
         return NotifyEntryModifiedSeekableByteChannel(
-            FileByteChannel(file, flags.contains(OpenMode.APPEND), sync, fileClient.limits),
+            FileByteChannel(
+                file, flags.contains(OpenMode.APPEND), sync, fileClient.limits, fileClient.sender
+            ),
             path as Java8Path
         )
     }
@@ -374,7 +387,8 @@ object Client {
                 e.printStackTrace()
                 Limits.DEFAULT
             }
-            return FileClient(client, limits).also { connection.fileClient = it }
+            return FileClient(client, limits, RequestSender(client.sftpEngine))
+                .also { connection.fileClient = it }
         }
     }
 
@@ -429,7 +443,11 @@ object Client {
         var fileClient: FileClient? = null
     }
 
-    private class FileClient(val client: SFTPClient, val limits: Limits)
+    private class FileClient(
+        val client: SFTPClient,
+        val limits: Limits,
+        val sender: RequestSender
+    )
 
     interface Path {
         val authority: Authority
