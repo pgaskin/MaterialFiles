@@ -8,5 +8,6 @@ Personal fork of [zhanghai/MaterialFiles](https://github.com/zhanghai/MaterialFi
 - fix for remote files getting EOF after a bit of time (e.g., videos in a video player) (2ca27f42f77e9815ab08acf52c355e6a75a48bf0)
 - significant sftp performance/correctness improvements
 - recent folders view (with support for pinning items)
+- read-only toggle for remotes
 - TODO: improved remote auth behaviour
 - TODO: more remote perf improvements
