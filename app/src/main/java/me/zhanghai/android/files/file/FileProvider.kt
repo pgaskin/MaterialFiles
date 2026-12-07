@@ -202,11 +202,13 @@ class FileProvider : ContentProvider() {
         } catch (e: IOException) {
             throw e.toFileNotFoundException()
         }
+        OpenFileService.onFileOpened()
         return try {
             storageManager.openProxyFileDescriptorCompat(
                 modeBits, ChannelCallback(channel), callbackHandler
             )
         } catch (e: IOException) {
+            OpenFileService.onFileReleased()
             throw e.toFileNotFoundException()
         }
     }
@@ -344,6 +346,7 @@ class FileProvider : ContentProvider() {
                 e.printStackTrace()
             }
             released = true
+            OpenFileService.onFileReleased()
         }
 
         private fun IOException.toErrnoException(): ErrnoException {
