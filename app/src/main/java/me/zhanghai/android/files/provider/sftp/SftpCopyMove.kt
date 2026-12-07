@@ -55,7 +55,7 @@ internal object SftpCopyMove {
             0
         }
         if (targetAttributes != null) {
-            if (source == target) {
+            if (source == target || isSameFile(source, target, !copyOptions.noFollowLinks)) {
                 copyOptions.progressListener?.invoke(sourceSize)
                 return
             }
@@ -239,6 +239,25 @@ internal object SftpCopyMove {
         }
     }
 
+    // Whether replacing the target would remove what the source refers to, which is the case when
+    // they are the same file reached through different directories. Hard links don't matter here
+    // since the source stays intact when another link to it is removed.
+    @Throws(IOException::class)
+    private fun isSameFile(source: SftpPath, target: SftpPath, followLinks: Boolean): Boolean =
+        try {
+            val realSource = if (followLinks) Client.realpath(source) else source.withRealParent()
+            realSource == target.withRealParent()
+        } catch (e: ClientException) {
+            throw e.toFileSystemException(source.toString(), target.toString())
+        }
+
+    @Throws(ClientException::class)
+    private fun SftpPath.withRealParent(): Client.Path {
+        val parent = parent ?: return this
+        val fileName = fileName ?: return this
+        return (Client.realpath(parent) as SftpPath).resolve(fileName)
+    }
+
     @Throws(IOException::class)
     fun move(source: SftpPath, target: SftpPath, copyOptions: CopyOptions) {
         val sourceAttributes = try {
@@ -267,7 +286,7 @@ internal object SftpCopyMove {
             0
         }
         if (targetAttributes != null) {
-            if (source == target) {
+            if (source == target || isSameFile(source, target, false)) {
                 copyOptions.progressListener?.invoke(sourceSize)
                 return
             }
