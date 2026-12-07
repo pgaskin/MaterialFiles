@@ -1,0 +1,110 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.github.bitfireAT",
+    "module": "dav4jvm",
+    "version": "02fe1a95e",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.14.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.1.0"
+          }
+        },
+        {
+          "group": "org.ogce",
+          "module": "xpp3",
+          "version": {
+            "requires": "1.1.6"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "dav4jvm-02fe1a95e.jar",
+          "url": "dav4jvm-02fe1a95e.jar",
+          "size": 341527,
+          "sha512": "ebd632a60d0e9af8cc310fa87e80686cba3ee01639f42ee9a26300c07212a042f69e0f70888b2e5ddbf5b699813516de2771c5aa5b2baa83e9e00897201223bf",
+          "sha256": "762bf25156ec4b4d3bdc5cec672fc9300db582d9f4fd36f374eccf41979e3303",
+          "sha1": "3c2ae6892e926d623ddcfe7c5c5d9a04354b3e56",
+          "md5": "fbfb032950b263138431cfe7b4b25cdb"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.1.0"
+          }
+        },
+        {
+          "group": "org.ogce",
+          "module": "xpp3",
+          "version": {
+            "requires": "1.1.6"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "dav4jvm-02fe1a95e.jar",
+          "url": "dav4jvm-02fe1a95e.jar",
+          "size": 341527,
+          "sha512": "ebd632a60d0e9af8cc310fa87e80686cba3ee01639f42ee9a26300c07212a042f69e0f70888b2e5ddbf5b699813516de2771c5aa5b2baa83e9e00897201223bf",
+          "sha256": "762bf25156ec4b4d3bdc5cec672fc9300db582d9f4fd36f374eccf41979e3303",
+          "sha1": "3c2ae6892e926d623ddcfe7c5c5d9a04354b3e56",
+          "md5": "fbfb032950b263138431cfe7b4b25cdb"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+allprojects {
+    plugins.withId('org.jetbrains.kotlin.jvm') {
+        java {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+        def opts = kotlin.compilerOptions
+        opts.jvmTarget = Enum.valueOf(opts.jvmTarget.get().getClass(), 'JVM_17')
+        opts.moduleName = 'build'
+    }
+}
