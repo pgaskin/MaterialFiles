@@ -14,6 +14,7 @@ import me.zhanghai.android.files.util.withInterruptCleared
 import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
@@ -372,8 +373,8 @@ object Client {
     // to wait behind the responses for everything that's in flight for open files.
     @Throws(ClientException::class)
     private fun getFileClient(authority: Authority): FileClient {
-        synchronized(connections) {
-            val connection = getConnection(authority)
+        val connection = getConnection(authority)
+        synchronized(connection) {
             connection.fileClient?.let {
                 if (it.client.sftpEngine.subsystem.isOpen) {
                     return it
@@ -385,10 +386,12 @@ object Client {
             }
             val client = try {
                 connection.sshClient.newSFTPClient()
-            } catch (e: IOException) {
-                // The server may not allow another session.
+            } catch (e: OpenFailException) {
+                // The server doesn't allow another session.
                 e.printStackTrace()
                 connection.client
+            } catch (e: IOException) {
+                throw ClientException(e)
             }
             val limits = try {
                 Limits.query(client.sftpEngine)
