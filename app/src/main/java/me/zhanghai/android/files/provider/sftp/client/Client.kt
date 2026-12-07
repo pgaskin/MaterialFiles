@@ -29,7 +29,9 @@ object Client {
     @Volatile
     lateinit var authenticator: Authenticator
 
-    private val clients = mutableMapOf<Authority, SFTPClient>()
+    private const val WINDOW_SIZE = 8L * 1024 * 1024
+
+    private val connections = mutableMapOf<Authority, Connection>()
 
     private val directoryFileAttributesCache =
         Collections.synchronizedMap(WeakHashMap<Path, FileAttributes>())
@@ -84,11 +86,18 @@ object Client {
     fun openByteChannel(
         path: Path,
         flags: Set<OpenMode>,
-        attributes: FileAttributes
+        attributes: FileAttributes,
+        sync: Boolean
     ): SeekableByteChannel {
-        val file = open(path, flags, attributes)
+        val fileClient = getFileClient(path.authority)
+        val file = try {
+            fileClient.client.open(path.remotePath, flags, attributes)
+        } catch (e: IOException) {
+            throw ClientException(e)
+        }
         return NotifyEntryModifiedSeekableByteChannel(
-            FileByteChannel(file, flags.contains(OpenMode.APPEND)), path as Java8Path
+            FileByteChannel(file, flags.contains(OpenMode.APPEND), sync, fileClient.limits),
+            path as Java8Path
         )
     }
 
@@ -224,20 +233,58 @@ object Client {
     }
 
     @Throws(ClientException::class)
-    private fun getClient(authority: Authority): SFTPClient {
-        synchronized(clients) {
-            var client = clients[authority]
-            if (client != null) {
-                if (client.sftpEngine.subsystem.isOpen) {
-                    return client
+    private fun getClient(authority: Authority): SFTPClient = getConnection(authority).client
+
+    // File data goes through its own SFTP session where possible, so that other requests don't have
+    // to wait behind the responses for everything that's in flight for open files.
+    @Throws(ClientException::class)
+    private fun getFileClient(authority: Authority): FileClient {
+        synchronized(connections) {
+            val connection = getConnection(authority)
+            connection.fileClient?.let {
+                if (it.client.sftpEngine.subsystem.isOpen) {
+                    return it
+                }
+                if (it.client !== connection.client) {
+                    it.client.closeSafe()
+                }
+                connection.fileClient = null
+            }
+            val client = try {
+                connection.sshClient.newSFTPClient()
+            } catch (e: IOException) {
+                // The server may not allow another session.
+                e.printStackTrace()
+                connection.client
+            }
+            val limits = try {
+                Limits.query(client.sftpEngine)
+            } catch (e: IOException) {
+                e.printStackTrace()
+                Limits.DEFAULT
+            }
+            return FileClient(client, limits).also { connection.fileClient = it }
+        }
+    }
+
+    @Throws(ClientException::class)
+    private fun getConnection(authority: Authority): Connection {
+        synchronized(connections) {
+            val connection = connections[authority]
+            if (connection != null) {
+                if (connection.client.sftpEngine.subsystem.isOpen) {
+                    return connection
                 } else {
-                    client.closeSafe()
-                    clients -= authority
+                    connection.sshClient.closeSafe()
+                    connections -= authority
                 }
             }
             val authentication = authenticator.getAuthentication(authority)
                 ?: throw ClientException("No authentication found for $authority")
             val sshClient = SSHClient().apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            // The server can't send more than this per round trip, and the default of 2 MiB is
+            // what limits the download speed on a fast connection with some latency.
+            sshClient.connection.windowSize = WINDOW_SIZE
             try {
                 sshClient.connect(authority.host, authority.port)
             } catch (e: IOException) {
@@ -253,11 +300,21 @@ object Client {
                 sshClient.closeSafe()
                 throw ClientException(e)
             }
-            client = sshClient.newSFTPClient()
-            clients[authority] = client
-            return client
+            val client = try {
+                sshClient.newSFTPClient()
+            } catch (e: IOException) {
+                sshClient.closeSafe()
+                throw ClientException(e)
+            }
+            return Connection(sshClient, client).also { connections[authority] = it }
         }
     }
+
+    private class Connection(val sshClient: SSHClient, val client: SFTPClient) {
+        var fileClient: FileClient? = null
+    }
+
+    private class FileClient(val client: SFTPClient, val limits: Limits)
 
     interface Path {
         val authority: Authority

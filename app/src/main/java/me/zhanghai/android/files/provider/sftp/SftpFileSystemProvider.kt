@@ -134,7 +134,10 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
         val sftpAttributes = (PosixFileMode.fromAttributes(attributes)
             ?: PosixFileMode.CREATE_FILE_DEFAULT).toSftpAttributes()
         return try {
-            Client.openByteChannel(file, flags, sftpAttributes)
+            // Durability isn't guaranteed, but each write is at least confirmed by the server.
+            Client.openByteChannel(
+                file, flags, sftpAttributes, openOptions.sync || openOptions.dsync
+            )
         } catch (e: ClientException) {
             throw e.toFileSystemException(file.toString())
         }

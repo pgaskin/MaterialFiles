@@ -84,7 +84,9 @@ internal object SftpCopyMove {
                     }
                 }
                 val sourceInputStream = try {
-                    Client.openByteChannel(source, enumSetOf(OpenMode.READ), FileAttributes.EMPTY)
+                    Client.openByteChannel(
+                        source, enumSetOf(OpenMode.READ), FileAttributes.EMPTY, false
+                    )
                 } catch (e: ClientException) {
                     throw e.toFileSystemException(source.toString())
                 }.newInputStream()
@@ -94,7 +96,7 @@ internal object SftpCopyMove {
                         targetFlags += OpenMode.EXCL
                     }
                     val targetOutputStream = try {
-                        Client.openByteChannel(target, targetFlags, sourceModeAttributes)
+                        Client.openByteChannel(target, targetFlags, sourceModeAttributes, false)
                     } catch (e: ClientException) {
                         throw e.toFileSystemException(target.toString())
                     }.newOutputStream()
