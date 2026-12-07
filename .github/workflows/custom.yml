@@ -8,11 +8,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
           cache: gradle
+      - run: git worktree add dav4jvm dav4jvm
       - run: ./gradlew app:assembleRelease
       - uses: actions/upload-artifact@v7
         with:

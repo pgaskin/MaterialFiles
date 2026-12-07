@@ -99,6 +99,12 @@ android {
 }
 
 repositories {
+    if (file('../dav4jvm').isDirectory()) {
+        exclusiveContent {
+            forRepository { maven { url = file('../dav4jvm') } }
+            filter { includeModule('com.github.bitfireAT', 'dav4jvm') }
+        }
+    }
     maven {
         url 'https://jitpack.io'
     }
