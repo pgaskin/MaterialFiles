@@ -47,3 +47,4 @@ jobs:
         with:
           name: app-release
           path: app-release.apk
+          archive: false
