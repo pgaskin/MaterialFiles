@@ -49,6 +49,7 @@ import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
+import me.zhanghai.android.files.util.closeSafe
 import me.zhanghai.android.files.util.hasBits
 import me.zhanghai.android.files.util.withoutPenaltyDeathOnNetwork
 import java.io.FileNotFoundException
@@ -59,19 +60,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.ClosedByInterruptException
 
 class FileProvider : ContentProvider() {
-    private lateinit var callbackThread: HandlerThread
-    private lateinit var callbackHandler: Handler
-
-    override fun onCreate(): Boolean {
-        callbackThread = HandlerThread("FileProvider.CallbackThread")
-        callbackThread.start()
-        callbackHandler = Handler(callbackThread.looper)
-        return true
-    }
-
-    override fun shutdown() {
-        callbackThread.quitSafely()
-    }
+    override fun onCreate(): Boolean = true
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
         super.attachInfo(context, info)
@@ -203,13 +192,19 @@ class FileProvider : ContentProvider() {
             throw e.toFileNotFoundException()
         }
         OpenFileService.onFileOpened()
+        // Each file gets its own thread so that a slow read doesn't stall the other open files.
+        val callbackThread = HandlerThread("FileProvider.CallbackThread")
+        callbackThread.start()
         return try {
             storageManager.openProxyFileDescriptorCompat(
-                modeBits, ChannelCallback(channel), callbackHandler
+                modeBits, ChannelCallback(channel, callbackThread),
+                Handler(callbackThread.looper)
             )
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            callbackThread.quitSafely()
+            channel.closeSafe()
             OpenFileService.onFileReleased()
-            throw e.toFileNotFoundException()
+            throw if (e is IOException) e.toFileNotFoundException() else e
         }
     }
 
@@ -255,7 +250,8 @@ class FileProvider : ContentProvider() {
         }
 
     private class ChannelCallback(
-        private val channel: SeekableByteChannel
+        private val channel: SeekableByteChannel,
+        private val thread: HandlerThread
     ) : ProxyFileDescriptorCallbackCompat() {
         private var offset = 0L
         private var released = false
@@ -346,6 +342,7 @@ class FileProvider : ContentProvider() {
                 e.printStackTrace()
             }
             released = true
+            thread.quitSafely()
             OpenFileService.onFileReleased()
         }
 
