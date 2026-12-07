@@ -31,6 +31,8 @@
     <string name="refresh">Refresh</string>
     <string name="reload">Reload</string>
     <string name="remove">Remove</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
     <string name="rename">Rename</string>
     <string name="replace">Replace</string>
     <string name="reset">Reset</string>
@@ -263,6 +265,12 @@
     <string name="file_create_archive_type_7z">.7z</string>
     <string name="file_create_archive_password">Password (optional)</string>
     <string name="file_add_bookmark_success">Bookmark added</string>
+    <string name="file_list_recent_empty">No recent folders</string>
+    <string name="file_list_recent_action_clear">Clear all</string>
+    <string name="file_list_recent_pin">Pin</string>
+    <string name="file_list_recent_unpin">Unpin</string>
+    <string name="file_list_recent_unavailable_title">Folder not available</string>
+    <string name="file_list_recent_unavailable_message">This item is no longer available. Do you want to remove it?</string>
     <string name="file_create_file_title">New file</string>
     <string name="file_create_directory_title">New folder</string>
 
@@ -674,6 +682,7 @@
     <string name="storage_edit_webdav_server_add">Add</string>
 
     <string name="navigation_storage_subtitle_format">%1$s free of %2$s</string>
+    <string name="navigation_recent_directories">Recent</string>
     <string name="navigation_add_storage">Add storage…</string>
     <string name="navigation_standard_directory_alarms">Alarms</string>
     <string name="navigation_standard_directory_dcim">DCIM</string>
@@ -790,6 +799,8 @@
     <string name="settings_show_pdf_thumbnail_pre_28_title">Show thumbnail for PDF documents</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">Might make the app unstable on older versions of Android</string>
     <string name="settings_read_remote_files_for_thumbnail_title">Read remote files for thumbnail</string>
+    <string name="settings_track_recent_directories_title">Track recent folders</string>
+    <string name="settings_persist_recent_directories_title">Persist recents across app restart</string>
 
     <string name="about_title">About</string>
     <string name="about_version_title">Version</string>

@@ -47,6 +47,9 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
         val viewLifecycleOwner = viewLifecycleOwner
         NavigationItemListLiveData.observe(viewLifecycleOwner) { onNavigationItemsChanged(it) }
         listener.observeCurrentPath(viewLifecycleOwner) { onCurrentPathChanged(it) }
+        listener.observeShowingRecentDirectories(viewLifecycleOwner) {
+            adapter.notifyCheckedChanged()
+        }
     }
 
     private fun onNavigationItemsChanged(navigationItems: List<NavigationItem?>) {
@@ -59,6 +62,13 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
 
     override val currentPath: Path
         get() = listener.currentPath
+
+    override val isShowingRecentDirectories: Boolean
+        get() = listener.isShowingRecentDirectories
+
+    override fun showRecentDirectories() {
+        listener.showRecentDirectories()
+    }
 
     override fun navigateTo(path: Path) {
         listener.navigateTo(path)
@@ -78,10 +88,13 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
 
     interface Listener {
         val currentPath: Path
+        val isShowingRecentDirectories: Boolean
+        fun showRecentDirectories()
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun navigateToDefaultRoot()
         fun observeCurrentPath(owner: LifecycleOwner, observer: (Path) -> Unit)
+        fun observeShowingRecentDirectories(owner: LifecycleOwner, observer: (Boolean) -> Unit)
         fun closeNavigationDrawer()
     }
 }

@@ -15,6 +15,7 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
+import me.zhanghai.android.files.navigation.RecentDirectories
 import me.zhanghai.android.files.provider.archive.archiveRefresh
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.util.CloseableLiveData
@@ -30,15 +31,32 @@ class FileListViewModel : ViewModel() {
     val pendingState: Parcelable?
         get() = trailLiveData.valueCompat.pendingState
 
-    fun navigateTo(lastState: Parcelable, path: Path) = trailLiveData.navigateTo(lastState, path)
+    fun navigateTo(lastState: Parcelable, path: Path) {
+        trailLiveData.navigateTo(lastState, path)
+        isShowingRecentDirectories = false
+    }
 
-    fun resetTo(path: Path) = trailLiveData.resetTo(path)
+    fun resetTo(path: Path) {
+        trailLiveData.resetTo(path)
+        isShowingRecentDirectories = false
+    }
 
     fun navigateUp(): Boolean = trailLiveData.navigateUp()
 
     val currentPathLiveData = trailLiveData.map { it.currentPath }
     val currentPath: Path
         get() = currentPathLiveData.valueCompat
+
+    private val _isShowingRecentDirectoriesLiveData = MutableLiveData(false)
+    val isShowingRecentDirectoriesLiveData: LiveData<Boolean> = _isShowingRecentDirectoriesLiveData
+    var isShowingRecentDirectories: Boolean
+        get() = _isShowingRecentDirectoriesLiveData.valueCompat
+        set(value) {
+            if (_isShowingRecentDirectoriesLiveData.valueCompat == value) {
+                return
+            }
+            _isShowingRecentDirectoriesLiveData.value = value
+        }
 
     private val _searchStateLiveData = MutableLiveData(SearchState(false, ""))
     val searchStateLiveData: LiveData<SearchState> = _searchStateLiveData
@@ -234,6 +252,7 @@ class FileListViewModel : ViewModel() {
         }
 
     override fun onCleared() {
+        RecentDirectories.closeWindow(this)
         _fileListLiveData.close()
     }
 

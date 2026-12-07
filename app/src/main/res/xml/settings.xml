@@ -74,6 +74,17 @@
             android:title="@string/settings_bookmark_directories_title"
             android:summary="@string/settings_bookmark_directories_summary_empty" />
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_track_recent_directories"
+            android:title="@string/settings_track_recent_directories_title"
+            android:defaultValue="@bool/pref_default_value_track_recent_directories" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_persist_recent_directories"
+            android:title="@string/settings_persist_recent_directories_title"
+            android:defaultValue="@bool/pref_default_value_persist_recent_directories"
+            android:dependency="@string/pref_key_track_recent_directories" />
+
         <me.zhanghai.android.files.settings.RootStrategyPreference
             android:key="@string/pref_key_root_strategy"
             android:title="@string/settings_root_strategy_title"

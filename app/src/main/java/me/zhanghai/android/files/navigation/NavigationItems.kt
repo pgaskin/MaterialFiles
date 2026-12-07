@@ -39,6 +39,10 @@ import me.zhanghai.android.files.util.valueCompat
 val navigationItems: List<NavigationItem?>
     get() =
         mutableListOf<NavigationItem?>().apply {
+            if (Settings.TRACK_RECENT_DIRECTORIES.valueCompat) {
+                add(RecentDirectoriesItem())
+                add(null)
+            }
             addAll(storageItems)
             if (Environment::class.supportsExternalStorageManager()) {
                 // Starting with R, we can get read/write access to non-primary storage volumes with
@@ -62,6 +66,23 @@ val navigationItems: List<NavigationItem?>
             addAll(menuItems)
         }
 
+private class RecentDirectoriesItem : NavigationItem() {
+    override val id: Long = R.string.navigation_recent_directories.toLong()
+
+    @DrawableRes
+    override val iconRes: Int = R.drawable.recent_icon_white_24dp
+
+    override fun getTitle(context: Context): String =
+        context.getString(R.string.navigation_recent_directories)
+
+    override fun isChecked(listener: Listener): Boolean = listener.isShowingRecentDirectories
+
+    override fun onClick(listener: Listener) {
+        listener.showRecentDirectories()
+        listener.closeNavigationDrawer()
+    }
+}
+
 private val storageItems: List<NavigationItem>
     @Size(min = 0)
     get() =
@@ -70,7 +91,8 @@ private val storageItems: List<NavigationItem>
         }
 
 private abstract class PathItem(val path: Path) : NavigationItem() {
-    override fun isChecked(listener: Listener): Boolean = listener.currentPath == path
+    override fun isChecked(listener: Listener): Boolean =
+        !listener.isShowingRecentDirectories && listener.currentPath == path
 
     override fun onClick(listener: Listener) {
         if (this is NavigationRoot) {

@@ -13,6 +13,7 @@ object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
     init {
         // Initialize value before we have any active observer.
         loadValue()
+        addSource(Settings.TRACK_RECENT_DIRECTORIES) { loadValue() }
         addSource(Settings.STORAGES) { loadValue() }
         addSource(StorageVolumeListLiveData) { loadValue() }
         addSource(StandardDirectoriesLiveData) { loadValue() }

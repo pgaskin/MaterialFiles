@@ -32,6 +32,8 @@ abstract class NavigationItem {
 
     interface Listener {
         val currentPath: Path
+        val isShowingRecentDirectories: Boolean
+        fun showRecentDirectories()
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun launchIntent(intent: Intent)

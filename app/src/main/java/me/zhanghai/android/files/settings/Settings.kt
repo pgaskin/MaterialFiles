@@ -181,4 +181,16 @@ object Settings {
             R.string.pref_key_read_remote_files_for_thumbnail,
             R.bool.pref_default_value_read_remote_files_for_thumbnail
         )
+
+    val TRACK_RECENT_DIRECTORIES: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_track_recent_directories,
+            R.bool.pref_default_value_track_recent_directories
+        )
+
+    val PERSIST_RECENT_DIRECTORIES: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_persist_recent_directories,
+            R.bool.pref_default_value_persist_recent_directories
+        )
 }

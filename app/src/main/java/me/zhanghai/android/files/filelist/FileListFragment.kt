@@ -39,18 +39,25 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.GravityCompat
+import androidx.core.view.forEach
 import androidx.core.view.isVisible
 import androidx.core.view.updatePaddingRelative
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.commit
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.leinardi.android.speeddial.SpeedDialView
 import java8.nio.file.Path
 import java8.nio.file.Paths
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.application
@@ -78,8 +85,11 @@ import me.zhanghai.android.files.navigation.BookmarkDirectories
 import me.zhanghai.android.files.navigation.BookmarkDirectory
 import me.zhanghai.android.files.navigation.NavigationFragment
 import me.zhanghai.android.files.navigation.NavigationRootMapLiveData
+import me.zhanghai.android.files.navigation.RecentDirectories
+import me.zhanghai.android.files.navigation.RecentDirectory
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.common.isDirectory
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.terminal.Terminal
@@ -137,7 +147,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     ConfirmDeleteFilesDialogFragment.Listener, CreateArchiveDialogFragment.Listener,
     RenameFileDialogFragment.Listener, CreateFileDialogFragment.Listener,
     CreateDirectoryDialogFragment.Listener, NavigateToPathDialogFragment.Listener,
-    NavigationFragment.Listener, ShowRequestAllFilesAccessRationaleDialogFragment.Listener,
+    NavigationFragment.Listener, RecentDirectoryListAdapter.Listener,
+    RecentDirectoryUnavailableDialogFragment.Listener,
+    ShowRequestAllFilesAccessRationaleDialogFragment.Listener,
     ShowRequestNotificationPermissionRationaleDialogFragment.Listener,
     ShowRequestNotificationPermissionInSettingsRationaleDialogFragment.Listener,
     ShowRequestStoragePermissionRationaleDialogFragment.Listener,
@@ -180,6 +192,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private lateinit var layoutManager: GridLayoutManager
 
     private lateinit var adapter: FileListAdapter
+
+    private lateinit var recentAdapter: RecentDirectoryListAdapter
+
+    private var openRecentDirectoryJob: Job? = null
 
     private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 1000) {
         if (!isResumed || !viewModel.isSearchViewExpanded) {
@@ -248,6 +264,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.recyclerView.setOnApplyWindowInsetsListener(
             ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
         )
+        binding.recentRecyclerView.layoutManager = LinearLayoutManager(activity)
+        recentAdapter = RecentDirectoryListAdapter(this)
+        binding.recentRecyclerView.adapter = recentAdapter
         binding.speedDialView.inflate(R.menu.file_list_speed_dial)
         binding.speedDialView.setOnActionSelectedListener {
             when (it.id) {
@@ -270,6 +289,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 .also { callback ->
                     viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
                         callback.isEnabled = viewModel.canNavigateUpBreadcrumb
+                    }
+                }
+        )
+        addOnBackPressedCallback(
+            object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() {
+                    viewModel.isShowingRecentDirectories = false
+                }
+            }
+                .also { callback ->
+                    viewModel.isShowingRecentDirectoriesLiveData.observe(viewLifecycleOwner) {
+                        callback.isEnabled = it
                     }
                 }
         )
@@ -368,6 +399,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.observe(viewLifecycleOwner) {
             onShowHiddenFilesChanged(it)
         }
+        viewModel.isShowingRecentDirectoriesLiveData.observe(viewLifecycleOwner) {
+            onShowingRecentDirectoriesChanged(it)
+        }
+        RecentDirectories.observe(viewLifecycleOwner) { onRecentDirectoriesChanged(it) }
+        Settings.TRACK_RECENT_DIRECTORIES.observe(viewLifecycleOwner) {
+            if (!it) {
+                viewModel.isShowingRecentDirectories = false
+            }
+        }
     }
 
     override fun onResume() {
@@ -387,6 +427,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menuBinding = MenuBinding.inflate(menu, inflater)
         menuBinding.viewSortItem.subMenu!!.setGroupDividerEnabledCompat(true)
         setUpSearchView()
+        updateMenuItems()
     }
 
     private fun setUpSearchView() {
@@ -444,6 +485,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (viewModel.isShowingRecentDirectories && item.itemId != android.R.id.home &&
+            item.itemId != R.id.action_clear_recent_directories) {
+            // Keyboard shortcuts also work for invisible items.
+            return super.onOptionsItemSelected(item)
+        }
         return when (item.itemId) {
             android.R.id.home -> {
                 binding.drawerLayout?.openDrawer(GravityCompat.START)
@@ -494,6 +540,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_view_sort_path_specific -> {
                 viewModel.isViewSortPathSpecific = !menuBinding.viewSortPathSpecificItem.isChecked
+                true
+            }
+            R.id.action_clear_recent_directories -> {
+                RecentDirectories.clear()
                 true
             }
             R.id.action_new_task -> {
@@ -578,6 +628,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        RecentDirectories.setWindowDirectory(viewModel, path)
         updateOverlayToolbar()
         updateBottomToolbar()
     }
@@ -588,27 +639,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
         val files = stateful.value
-        val isSearching = viewModel.searchState.isSearching
-        when {
-            stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
-            stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
-            else -> binding.toolbar.subtitle = getSubtitle(files!!)
-        }
-        val hasFiles = !files.isNullOrEmpty()
-        binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
-        binding.progress.fadeToVisibilityUnsafe(stateful is Loading && !(hasFiles || isSearching))
-        binding.errorText.fadeToVisibilityUnsafe(stateful is Failure && !hasFiles)
         val throwable = (stateful as? Failure)?.throwable
         if (throwable != null) {
             throwable.printStackTrace()
-            val error = throwable.toString()
-            if (hasFiles) {
-                showToast(error)
-            } else {
-                binding.errorText.text = error
+            if (!files.isNullOrEmpty()) {
+                showToast(throwable.toString())
             }
         }
-        binding.emptyView.fadeToVisibilityUnsafe(stateful is Success && !hasFiles)
+        updateFileListViews()
         if (files != null) {
             updateAdapterFileList()
         } else {
@@ -618,6 +656,33 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (stateful is Success) {
             viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
         }
+    }
+
+    private fun updateFileListViews() {
+        val stateful = viewModel.fileListStateful
+        val files = stateful.value
+        val isSearching = viewModel.searchState.isSearching
+        val isShowingRecentDirectories = viewModel.isShowingRecentDirectories
+        when {
+            isShowingRecentDirectories -> binding.toolbar.subtitle = null
+            stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
+            stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
+            else -> binding.toolbar.subtitle = getSubtitle(files!!)
+        }
+        val hasFiles = !files.isNullOrEmpty()
+        binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
+        binding.progress.fadeToVisibilityUnsafe(
+            !isShowingRecentDirectories && stateful is Loading && !(hasFiles || isSearching)
+        )
+        binding.errorText.fadeToVisibilityUnsafe(
+            !isShowingRecentDirectories && stateful is Failure && !hasFiles
+        )
+        if (stateful is Failure && !hasFiles) {
+            binding.errorText.text = stateful.throwable.toString()
+        }
+        binding.emptyView.fadeToVisibilityUnsafe(
+            !isShowingRecentDirectories && stateful is Success && !hasFiles
+        )
     }
 
     private fun getSubtitle(files: List<FileItem>): String {
@@ -682,7 +747,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         val searchViewExpanded = viewModel.isSearchViewExpanded
-        menuBinding.viewSortItem.isVisible = !searchViewExpanded
+        menuBinding.viewSortItem.isVisible =
+            !searchViewExpanded && !viewModel.isShowingRecentDirectories
         if (searchViewExpanded) {
             return
         }
@@ -781,7 +847,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onPickOptionsChanged(pickOptions: PickOptions?) {
-        val title = if (pickOptions == null) {
+        updateTitle()
+        updateSelectAllMenuItem()
+        updateOverlayToolbar()
+        updateBottomToolbar()
+        adapter.pickOptions = pickOptions
+    }
+
+    private fun updateTitle() {
+        val pickOptions = viewModel.pickOptions
+        val title = if (viewModel.isShowingRecentDirectories) {
+            getString(R.string.navigation_recent_directories)
+        } else if (pickOptions == null) {
             getString(R.string.file_list_title)
         } else {
             val count = if (pickOptions.allowMultiple) Int.MAX_VALUE else 1
@@ -794,10 +871,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         requireActivity().title = title
-        updateSelectAllMenuItem()
-        updateOverlayToolbar()
-        updateBottomToolbar()
-        adapter.pickOptions = pickOptions
     }
 
     private fun updateSelectAllMenuItem() {
@@ -805,7 +878,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         val pickOptions = viewModel.pickOptions
-        menuBinding.selectAllItem.isVisible = pickOptions == null || pickOptions.allowMultiple
+        menuBinding.selectAllItem.isVisible = !viewModel.isShowingRecentDirectories &&
+            (pickOptions == null || pickOptions.allowMultiple)
     }
 
     private fun pickFiles(files: FileItemSet) {
@@ -813,6 +887,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun pickPaths(paths: LinkedHashSet<Path>) {
+        val directories: Collection<Path> =
+            if (viewModel.pickOptions!!.mode == PickOptions.Mode.OPEN_DIRECTORY) {
+                paths
+            } else {
+                paths.mapNotNull { it.parent }
+            }
+        RecentDirectories.add(directories)
         val intent = Intent().apply {
             val pickOptions = viewModel.pickOptions!!
             if (paths.size == 1) {
@@ -1070,6 +1151,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     return
                 }
             }
+            val isShowingRecentDirectories = viewModel.isShowingRecentDirectories
+            menu.findItem(R.id.action_open).isEnabled = !isShowingRecentDirectories
+            menu.findItem(R.id.action_create).isEnabled = !isShowingRecentDirectories
         } else {
             val pasteState = viewModel.pasteState
             val files = pasteState.files
@@ -1098,7 +1182,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 .setTitle(
                     if (areAllFilesArchivePaths) R.string.file_list_paste_action_extract_here else R.string.paste
                 )
-                .isEnabled = !isCurrentPathReadOnly
+                .isEnabled = !isCurrentPathReadOnly && !viewModel.isShowingRecentDirectories
         }
         if (!bottomActionMode.isActive) {
             bottomActionMode.start(object : ToolbarActionMode.Callback {
@@ -1128,6 +1212,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onBottomActionModeMenuItemClicked(item: MenuItem): Boolean =
+        when {
+            viewModel.isShowingRecentDirectories -> false
+            else -> onBottomActionModeMenuItemClickedInFileList(item)
+        }
+
+    private fun onBottomActionModeMenuItemClickedInFileList(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_open -> {
                 pickPaths(linkedSetOf(viewModel.currentPath))
@@ -1166,6 +1256,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun pasteFiles(targetDirectory: Path) {
         val pasteState = viewModel.pasteState
+        RecentDirectories.add(
+            pasteState.files.mapNotNull { it.path.parent }.plusElement(targetDirectory)
+        )
         if (viewModel.pasteState.copy) {
             FileJobService.copy(
                 makePathListForJob(pasteState.files), targetDirectory, requireContext()
@@ -1236,6 +1329,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun installApk(file: FileItem) {
         val path = file.path
+        path.parent?.let { RecentDirectories.add(it) }
         val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (!path.isArchivePath) path.fileProviderUri else null
         } else {
@@ -1260,6 +1354,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
+        path.parent?.let { RecentDirectories.add(it) }
         if (path.isArchivePath) {
             FileJobService.open(path, mimeType, withChooser, requireContext())
         } else {
@@ -1448,6 +1543,100 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun navigateToRoot(path: Path) {
         collapseSearchView()
         viewModel.resetTo(path)
+    }
+
+    override val isShowingRecentDirectories: Boolean
+        get() = viewModel.isShowingRecentDirectories
+
+    override fun showRecentDirectories() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.isShowingRecentDirectories = true
+    }
+
+    override fun observeShowingRecentDirectories(
+        owner: LifecycleOwner,
+        observer: (Boolean) -> Unit
+    ) {
+        viewModel.isShowingRecentDirectoriesLiveData.observe(owner, observer)
+    }
+
+    private fun onShowingRecentDirectoriesChanged(isShowingRecentDirectories: Boolean) {
+        if (!isShowingRecentDirectories) {
+            openRecentDirectoryJob?.cancel()
+        }
+        updateTitle()
+        updateFileListViews()
+        updateMenuItems()
+        updateBottomToolbar()
+        updateRecentEmptyView()
+        binding.breadcrumbLayout.isVisible = !isShowingRecentDirectories
+        binding.swipeRefreshLayout.isVisible = !isShowingRecentDirectories
+        binding.recentRecyclerView.isVisible = isShowingRecentDirectories
+        binding.appBarLayout.liftOnScrollTargetViewId = if (isShowingRecentDirectories) {
+            R.id.recentRecyclerView
+        } else {
+            R.id.recyclerView
+        }
+        if (isShowingRecentDirectories) {
+            binding.speedDialView.close()
+            binding.speedDialView.hide()
+        } else {
+            binding.speedDialView.show()
+        }
+    }
+
+    private fun onRecentDirectoriesChanged(directories: List<RecentDirectory>) {
+        recentAdapter.replace(directories)
+        updateRecentEmptyView()
+    }
+
+    private fun updateRecentEmptyView() {
+        binding.recentEmptyView.isVisible =
+            viewModel.isShowingRecentDirectories && recentAdapter.itemCount == 0
+    }
+
+    private fun updateMenuItems() {
+        if (!this::menuBinding.isInitialized) {
+            return
+        }
+        val isShowingRecentDirectories = viewModel.isShowingRecentDirectories
+        menuBinding.menu.forEach {
+            it.isVisible =
+                (it.itemId == R.id.action_clear_recent_directories) == isShowingRecentDirectories
+        }
+        updateViewSortMenuItems()
+        updateSelectAllMenuItem()
+    }
+
+    override fun openRecentDirectory(directory: RecentDirectory) {
+        val path = directory.path
+        openRecentDirectoryJob?.cancel()
+        binding.toolbar.setSubtitle(R.string.loading)
+        openRecentDirectoryJob = viewLifecycleOwner.lifecycleScope.launch {
+            val isAvailable = withContext(Dispatchers.IO) {
+                try {
+                    path.isDirectory()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    false
+                }
+            }
+            updateFileListViews()
+            if (isAvailable) {
+                navigateTo(path)
+            } else if (isResumed) {
+                RecentDirectoryUnavailableDialogFragment.show(path, this@FileListFragment)
+            }
+        }
+    }
+
+    override fun setRecentDirectoryPinned(directory: RecentDirectory, isPinned: Boolean) {
+        RecentDirectories.setPinned(directory, isPinned)
+    }
+
+    override fun removeRecentDirectory(path: Path) {
+        RecentDirectories.remove(path)
     }
 
     override fun navigateToDefaultRoot() {
@@ -1670,6 +1859,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val emptyView: View,
         val swipeRefreshLayout: SwipeRefreshLayout,
         val recyclerView: RecyclerView,
+        val recentEmptyView: View,
+        val recentRecyclerView: RecyclerView,
         val bottomBarLayout: ViewGroup,
         val bottomToolbar: Toolbar,
         val bottomCreateFileNameEdit: EditText,
@@ -1695,6 +1886,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,
+                    contentBinding.recentEmptyView, contentBinding.recentRecyclerView,
                     bottomBarBinding.bottomBarLayout, bottomBarBinding.bottomToolbar,
                     bottomBarBinding.bottomCreateFileNameEdit, speedDialBinding.speedDialView
                 )

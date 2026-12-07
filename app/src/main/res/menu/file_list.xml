@@ -68,6 +68,13 @@
     </item>
 
     <item
+        android:id="@+id/action_clear_recent_directories"
+        android:orderInCategory="100"
+        android:title="@string/file_list_recent_action_clear"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_new_task"
         android:orderInCategory="100"
         android:title="@string/file_list_action_new_task"

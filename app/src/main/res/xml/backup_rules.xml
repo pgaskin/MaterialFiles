@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!-- This also applies to device-to-device transfers before Android 12. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="recent_directories.xml" />
+</full-backup-content>
