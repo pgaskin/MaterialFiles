@@ -129,8 +129,17 @@ object Client {
                     }
                     successful = supported
                 } finally {
+                    // Waiting for a response fails right away on an interrupted thread, which
+                    // would leave the partial target behind when cancelled.
+                    val interrupted = Thread.interrupted()
                     try {
                         targetFile.close()
+                    } catch (e: IOException) {
+                        if (successful) {
+                            successful = false
+                            throw e
+                        }
+                        e.printStackTrace()
                     } finally {
                         if (!successful) {
                             try {
@@ -138,6 +147,9 @@ object Client {
                             } catch (e: IOException) {
                                 e.printStackTrace()
                             }
+                        }
+                        if (interrupted) {
+                            Thread.currentThread().interrupt()
                         }
                     }
                 }
