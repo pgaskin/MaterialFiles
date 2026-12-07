@@ -197,4 +197,10 @@ object Settings {
             R.string.pref_key_persist_recent_directories,
             R.bool.pref_default_value_persist_recent_directories
         )
+
+    val FILE_LIST_DEFAULT_RECENT_DIRECTORIES: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_default_recent_directories,
+            R.bool.pref_default_value_file_list_default_recent_directories
+        )
 }

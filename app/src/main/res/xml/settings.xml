@@ -85,6 +85,13 @@
             android:defaultValue="@bool/pref_default_value_persist_recent_directories"
             android:dependency="@string/pref_key_track_recent_directories" />
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_default_recent_directories"
+            android:title="@string/settings_default_recent_directories_title"
+            android:summary="@string/settings_default_recent_directories_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_default_recent_directories"
+            android:dependency="@string/pref_key_track_recent_directories" />
+
         <me.zhanghai.android.files.settings.RootStrategyPreference
             android:key="@string/pref_key_root_strategy"
             android:title="@string/settings_root_strategy_title"

@@ -363,10 +363,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         }
                     }
             }
+            val showRecentDirectories = path == null &&
+                Settings.TRACK_RECENT_DIRECTORIES.valueCompat &&
+                Settings.FILE_LIST_DEFAULT_RECENT_DIRECTORIES.valueCompat
             if (path == null) {
                 path = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
             }
             viewModel.resetTo(path)
+            viewModel.isShowingRecentDirectories = showRecentDirectories
             if (pickOptions != null) {
                 viewModel.pickOptions = pickOptions
             }

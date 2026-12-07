@@ -803,6 +803,8 @@
     <string name="settings_read_remote_files_for_thumbnail_title">Read remote files for thumbnail</string>
     <string name="settings_track_recent_directories_title">Track recent folders</string>
     <string name="settings_persist_recent_directories_title">Persist recents across app restart</string>
+    <string name="settings_default_recent_directories_title">Open recents by default</string>
+    <string name="settings_default_recent_directories_summary">Show recent folders instead of the default folder when the app is opened</string>
 
     <string name="about_title">About</string>
     <string name="about_version_title">Version</string>

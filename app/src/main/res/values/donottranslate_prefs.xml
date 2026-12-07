@@ -87,4 +87,6 @@
     <bool name="pref_default_value_track_recent_directories">true</bool>
     <string name="pref_key_persist_recent_directories">key_persist_recent_directories</string>
     <bool name="pref_default_value_persist_recent_directories">false</bool>
+    <string name="pref_key_file_list_default_recent_directories">key_file_list_default_recent_directories</string>
+    <bool name="pref_default_value_file_list_default_recent_directories">false</bool>
 </resources>
