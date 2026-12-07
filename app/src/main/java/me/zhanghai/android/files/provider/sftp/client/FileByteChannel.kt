@@ -63,6 +63,10 @@ class FileByteChannel(
     private var lastObserveNanos = 0L
     private var readRoundTripNanos = 0L
 
+    // Bytes read since the chunks were last cleared. No more than this is kept in flight, so that
+    // reading a little after each seek doesn't transfer much more than that.
+    private var readSequentialSize = 0L
+
     private val pendingWrites = ArrayDeque<Promise<Response, SFTPException>>()
 
     private var pendingWritesEnd = -1L
@@ -91,6 +95,7 @@ class FileByteChannel(
             val length = destination.remaining().coerceAtMost(chunk.length - chunkPosition)
             destination.put(chunk.data!!, chunk.dataOffset + chunkPosition, length)
             position += length
+            readSequentialSize += length
             if (position == chunk.end) {
                 ++readIndex
                 trimReads()
@@ -378,7 +383,8 @@ class FileByteChannel(
         } else {
             readLength
         }
-        val maxInFlightSize = rateInFlightSize.coerceIn(2L * length, MAX_READ_AHEAD_SIZE)
+        val maxInFlightSize = rateInFlightSize.coerceAtMost(readSequentialSize)
+            .coerceIn(2L * length, MAX_READ_AHEAD_SIZE)
         var inFlightSize = 0L
         for (chunk in readChunks) {
             if (!chunk.isResolved) {
@@ -447,6 +453,7 @@ class FileByteChannel(
     private fun clearReads() {
         readChunks.clear()
         readIndex = 0
+        readSequentialSize = 0
     }
 
     // Waits until at most maxPendingWrites writes are unacknowledged. An error from a write is
