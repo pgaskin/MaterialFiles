@@ -9,6 +9,7 @@ import java8.nio.channels.SeekableByteChannel
 import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
+import me.zhanghai.android.files.util.findCauseByClass
 import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
@@ -16,6 +17,7 @@ import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.RemoteFile
+import net.schmizz.sshj.sftp.RemoteFileAccessor
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
@@ -23,8 +25,11 @@ import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier
 import net.schmizz.sshj.userauth.UserAuthException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.Collections
+import java.util.EnumSet
 import java.util.WeakHashMap
+import java.util.concurrent.TimeUnit
 import java8.nio.file.Path as Java8Path
 
 object Client {
@@ -33,6 +38,9 @@ object Client {
 
     private const val KEEP_ALIVE_INTERVAL_SECONDS = 15
     private const val WINDOW_SIZE = 8L * 1024 * 1024
+
+    private const val COPY_DATA_LENGTH = 32L * 1024 * 1024
+    private const val COPY_DATA_TIMEOUT_MILLIS = 5L * 60 * 1000
 
     private val connections = mutableMapOf<Authority, Connection>()
 
@@ -47,6 +55,106 @@ object Client {
         } catch (e: IOException) {
             throw ClientException(e)
         }
+    }
+
+    // Copies a regular file on the server without transferring its data. Returns false without
+    // leaving a target behind if the server can't do this.
+    // @see https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-extensions-00#section-7
+    @Throws(ClientException::class, InterruptedIOException::class)
+    fun copyData(
+        source: Path,
+        target: Path,
+        targetFlags: Set<OpenMode>,
+        targetAttributes: FileAttributes,
+        listener: ((Long) -> Unit)?
+    ): Boolean {
+        if (target.authority != source.authority) {
+            return false
+        }
+        val connection = getConnection(source.authority)
+        if (!RemoteFileAccessor.hasServerExtension(connection.client.sftpEngine, "copy-data")) {
+            return false
+        }
+        // The server works on one request per session at a time, so anything else on the same
+        // session would be stuck behind the copy.
+        val client = try {
+            connection.sshClient.newSFTPClient()
+        } catch (e: IOException) {
+            e.printStackTrace()
+            return false
+        }
+        var supported = true
+        try {
+            val engine = client.sftpEngine
+            client.open(source.remotePath, EnumSet.of(OpenMode.READ)).use { sourceFile ->
+                val targetFile = client.open(target.remotePath, targetFlags, targetAttributes)
+                var successful = false
+                try {
+                    // Copied in parts to be able to report progress.
+                    val size = sourceFile.length()
+                    var offset = 0L
+                    while (true) {
+                        if (Thread.interrupted()) {
+                            throw InterruptedIOException()
+                        }
+                        // A length of 0 copies until the end of file, which is done last because
+                        // the size may be wrong or outdated.
+                        val length = (size - offset).coerceIn(0, COPY_DATA_LENGTH)
+                        val request = engine.newExtendedRequest("copy-data")
+                            .putString(RemoteFileAccessor.getHandle(sourceFile))
+                            .putUInt64(offset)
+                            .putUInt64(length)
+                            .putString(RemoteFileAccessor.getHandle(targetFile))
+                            .putUInt64(offset)
+                        try {
+                            engine.request(request)
+                                .retrieve(COPY_DATA_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                                .ensureStatusPacketIsOK()
+                        } catch (e: SFTPException) {
+                            if (offset == 0L && (e.statusCode == Response.StatusCode.OP_UNSUPPORTED
+                                    || e.statusCode == Response.StatusCode.FAILURE)) {
+                                // Let a regular copy find out if there's an actual problem.
+                                e.printStackTrace()
+                                supported = false
+                                break
+                            }
+                            throw e
+                        }
+                        if (length == 0L) {
+                            break
+                        }
+                        offset += length
+                        listener?.invoke(length)
+                    }
+                    successful = supported
+                } finally {
+                    try {
+                        targetFile.close()
+                    } finally {
+                        if (!successful) {
+                            try {
+                                client.rm(target.remotePath)
+                            } catch (e: IOException) {
+                                e.printStackTrace()
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: IOException) {
+            if (e.findCauseByClass<InterruptedException>() != null) {
+                throw InterruptedIOException().apply { initCause(e) }
+            }
+            throw ClientException(e)
+        } finally {
+            client.closeSafe()
+        }
+        if (supported) {
+            LocalWatchService.onEntryCreated(target as Java8Path)
+        }
+        return supported
     }
 
     @Throws(ClientException::class)
