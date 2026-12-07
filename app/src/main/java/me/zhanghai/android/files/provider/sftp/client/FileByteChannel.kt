@@ -12,8 +12,6 @@ import me.zhanghai.android.files.util.findCauseByClass
 import net.schmizz.concurrent.Promise
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.PacketType
-import net.schmizz.sshj.sftp.RemoteFile
-import net.schmizz.sshj.sftp.RemoteFileAccessor
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPException
 import java.io.IOException
@@ -27,15 +25,14 @@ import java.util.concurrent.TimeUnit
 // Reads and writes are pipelined like in the OpenSSH client: several requests are kept in flight
 // instead of waiting for each response before sending the next request.
 class FileByteChannel(
-    private val file: RemoteFile,
+    private val file: SenderEngine.File,
     private val isAppend: Boolean,
     // Whether a write waits for its acknowledgement, for when the caller can't be told about a
     // failed write later.
     private val isSync: Boolean,
-    private val limits: Limits,
-    private val sender: RequestSender
+    private val limits: Limits
 ) : ForceableChannel, SeekableByteChannel {
-    private val engine = RemoteFileAccessor.getRequester(file)
+    private val engine = file.engine
 
     private val lock = Any()
 
@@ -146,8 +143,8 @@ class FileByteChannel(
             while (dataOffset < dataEnd) {
                 awaitWrites(MAX_PENDING_WRITES - 1)
                 val length = (dataEnd - dataOffset).coerceAtMost(limits.writeLength)
-                pendingWrites += sender.request(
-                    RemoteFileAccessor.newRequest(file, PacketType.WRITE)
+                pendingWrites += engine.request(
+                    file.newRequest(PacketType.WRITE)
                         .putUInt64(offset)
                         .putString(data, dataOffset, length)
                 )
@@ -207,9 +204,9 @@ class FileByteChannel(
             }
             clearReads()
             val attributes = FileAttributes.Builder().withSize(size).build()
-            val request = RemoteFileAccessor.newRequest(file, PacketType.FSETSTAT)
+            val request = file.newRequest(PacketType.FSETSTAT)
                 .putFileAttributes(attributes)
-            sender.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+            engine.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
                 .ensureStatusPacketIsOK()
             position = position.coerceAtMost(size)
             appendPosition = -1
@@ -223,8 +220,8 @@ class FileByteChannel(
             awaitWrites(0)
             if (engine.supportsServerExtension("fsync", "openssh.com")) {
                 val request = engine.newExtendedRequest("fsync@openssh.com")
-                    .putString(RemoteFileAccessor.getHandle(file))
-                sender.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
+                    .putString(file.rawHandle)
+                engine.request(request).retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
                     .ensureStatusPacketIsOK()
             }
         }
@@ -248,7 +245,7 @@ class FileByteChannel(
             }
             try {
                 // The handle has to be closed even if this thread is interrupted.
-                sender.request(RemoteFileAccessor.newRequest(file, PacketType.CLOSE), false)
+                engine.request(file.newRequest(PacketType.CLOSE), false)
                     .retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
                     .ensureStatusPacketIsOK()
             } catch (e: IOException) {
@@ -411,18 +408,18 @@ class FileByteChannel(
         shortLength: Int,
         isRoundTrip: Boolean
     ): ReadChunk {
-        val request = RemoteFileAccessor.newRequest(file, PacketType.READ)
+        val request = file.newRequest(PacketType.READ)
             .putUInt64(offset)
             .putUInt32FromInt(length)
         val roundTripStartNanos = if (isRoundTrip) System.nanoTime() else 0
         return ReadChunk(
-            offset, length, shortLength, roundTripStartNanos, sender.request(request)
+            offset, length, shortLength, roundTripStartNanos, engine.request(request)
         )
     }
 
     @Throws(IOException::class)
     private fun fetchSize(): Long =
-        sender.request(RemoteFileAccessor.newRequest(file, PacketType.FSTAT))
+        engine.request(file.newRequest(PacketType.FSTAT))
             .retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
             .ensurePacketTypeIs(PacketType.ATTRS)
             .readFileAttributes()

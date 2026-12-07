@@ -18,9 +18,7 @@ import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
-import net.schmizz.sshj.sftp.PacketType
 import net.schmizz.sshj.sftp.RemoteFile
-import net.schmizz.sshj.sftp.RemoteFileAccessor
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
@@ -75,22 +73,22 @@ object Client {
             return false
         }
         val connection = getConnection(source.authority)
-        if (!RemoteFileAccessor.hasServerExtension(connection.client.sftpEngine, "copy-data")) {
+        if (!connection.engine.hasServerExtension("copy-data")) {
             return false
         }
         // The server works on one request per session at a time, so anything else on the same
         // session would be stuck behind the copy.
-        val client = try {
-            connection.sshClient.newSFTPClient()
+        val engine = try {
+            SenderEngine.open(connection.sshClient)
         } catch (e: IOException) {
             e.printStackTrace()
             return false
         }
         var supported = true
         try {
-            val engine = client.sftpEngine
-            client.open(source.remotePath, EnumSet.of(OpenMode.READ)).use { sourceFile ->
-                val targetFile = client.open(target.remotePath, targetFlags, targetAttributes)
+            val sourceFlags = EnumSet.of(OpenMode.READ)
+            engine.open(source.remotePath, sourceFlags, FileAttributes.EMPTY).use { sourceFile ->
+                val targetFile = engine.open(target.remotePath, targetFlags, targetAttributes)
                 var successful = false
                 try {
                     // Copied in parts to be able to report progress.
@@ -104,10 +102,10 @@ object Client {
                         // the size may be wrong or outdated.
                         val length = (size - offset).coerceIn(0, COPY_DATA_LENGTH)
                         val request = engine.newExtendedRequest("copy-data")
-                            .putString(RemoteFileAccessor.getHandle(sourceFile))
+                            .putString(sourceFile.rawHandle)
                             .putUInt64(offset)
                             .putUInt64(length)
-                            .putString(RemoteFileAccessor.getHandle(targetFile))
+                            .putString(targetFile.rawHandle)
                             .putUInt64(offset)
                         try {
                             engine.request(request)
@@ -143,7 +141,7 @@ object Client {
                         } finally {
                             if (!successful) {
                                 try {
-                                    client.rm(target.remotePath)
+                                    engine.remove(target.remotePath)
                                 } catch (e: IOException) {
                                     e.printStackTrace()
                                 }
@@ -160,7 +158,7 @@ object Client {
             }
             throw ClientException(e)
         } finally {
-            client.closeSafe()
+            engine.closeSafe()
         }
         if (supported) {
             LocalWatchService.onEntryCreated(target as Java8Path)
@@ -211,26 +209,14 @@ object Client {
         attributes: FileAttributes,
         sync: Boolean
     ): SeekableByteChannel {
-        val fileClient = getFileClient(path.authority)
-        val engine = fileClient.client.sftpEngine
+        val engine = getFileEngine(path.authority)
         val file = try {
-            // Same as SFTPEngine.open(), but sent by the sender.
-            val request = engine.newRequest(PacketType.OPEN)
-                .putString(path.remotePath, engine.subsystem.remoteCharset)
-                .putUInt32FromInt(OpenMode.toMask(flags))
-                .putFileAttributes(attributes)
-            val handle = fileClient.sender.request(request)
-                .retrieve(engine.timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .ensurePacketTypeIs(PacketType.HANDLE)
-                .readBytes()
-            RemoteFile(engine, path.remotePath, handle)
+            engine.open(path.remotePath, flags, attributes)
         } catch (e: IOException) {
             throw ClientException(e)
         }
         return NotifyEntryModifiedSeekableByteChannel(
-            FileByteChannel(
-                file, flags.contains(OpenMode.APPEND), sync, fileClient.limits, fileClient.sender
-            ),
+            FileByteChannel(file, flags.contains(OpenMode.APPEND), sync, engine.getLimits()),
             path as Java8Path
         )
     }
@@ -372,35 +358,28 @@ object Client {
     // File data goes through its own SFTP session where possible, so that other requests don't have
     // to wait behind the responses for everything that's in flight for open files.
     @Throws(ClientException::class)
-    private fun getFileClient(authority: Authority): FileClient {
+    private fun getFileEngine(authority: Authority): SenderEngine {
         val connection = getConnection(authority)
         synchronized(connection) {
-            connection.fileClient?.let {
-                if (it.client.sftpEngine.subsystem.isOpen) {
+            connection.fileEngine?.let {
+                if (it.subsystem.isOpen) {
                     return it
                 }
-                if (it.client !== connection.client) {
-                    it.client.closeSafe()
+                if (it !== connection.engine) {
+                    it.closeSafe()
                 }
-                connection.fileClient = null
+                connection.fileEngine = null
             }
-            val client = try {
-                connection.sshClient.newSFTPClient()
+            val engine = try {
+                SenderEngine.open(connection.sshClient)
             } catch (e: OpenFailException) {
                 // The server doesn't allow another session.
                 e.printStackTrace()
-                connection.client
+                connection.engine
             } catch (e: IOException) {
                 throw ClientException(e)
             }
-            val limits = try {
-                Limits.query(client.sftpEngine)
-            } catch (e: IOException) {
-                e.printStackTrace()
-                Limits.DEFAULT
-            }
-            val sender = RequestSender(client.sftpEngine) { connection.sshClient.socket.closeSafe() }
-            return FileClient(client, limits, sender).also { connection.fileClient = it }
+            return engine.also { connection.fileEngine = it }
         }
     }
 
@@ -409,7 +388,7 @@ object Client {
         synchronized(connections) {
             val connection = connections[authority]
             if (connection != null) {
-                if (connection.client.sftpEngine.subsystem.isOpen) {
+                if (connection.engine.subsystem.isOpen) {
                     return connection
                 } else {
                     connection.sshClient.closeSafe()
@@ -441,25 +420,21 @@ object Client {
                 sshClient.closeSafe()
                 throw ClientException(e)
             }
-            val client = try {
-                sshClient.newSFTPClient()
+            val engine = try {
+                SenderEngine.open(sshClient)
             } catch (e: IOException) {
                 sshClient.closeSafe()
                 throw ClientException(e)
             }
-            return Connection(sshClient, client).also { connections[authority] = it }
+            return Connection(sshClient, engine).also { connections[authority] = it }
         }
     }
 
-    private class Connection(val sshClient: SSHClient, val client: SFTPClient) {
-        var fileClient: FileClient? = null
-    }
+    private class Connection(val sshClient: SSHClient, val engine: SenderEngine) {
+        val client = SFTPClient(engine)
 
-    private class FileClient(
-        val client: SFTPClient,
-        val limits: Limits,
-        val sender: RequestSender
-    )
+        var fileEngine: SenderEngine? = null
+    }
 
     interface Path {
         val authority: Authority
