@@ -149,6 +149,7 @@ class EditSmbServerFragment : Fragment() {
                 }
                 binding.pathEdit.setText(server.relativePath)
                 binding.nameEdit.setText(server.customName)
+                binding.readOnlyCheck.isChecked = Storages.isReadOnly(server)
             } else {
                 val host = args.host
                 if (host != null) {
@@ -213,7 +214,7 @@ class EditSmbServerFragment : Fragment() {
 
     private fun saveOrAdd() {
         val server = getServerOrSetError() ?: return
-        Storages.addOrReplace(server)
+        Storages.addOrReplace(server, binding.readOnlyCheck.isChecked)
         setResult(Activity.RESULT_OK)
         finish()
     }
@@ -236,7 +237,7 @@ class EditSmbServerFragment : Fragment() {
                 binding.removeOrAddButton.isEnabled = !isConnecting
             }
             is ActionState.Success -> {
-                Storages.addOrReplace(state.argument)
+                Storages.addOrReplace(state.argument, binding.readOnlyCheck.isChecked)
                 setResult(Activity.RESULT_OK)
                 finish()
             }

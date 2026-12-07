@@ -37,6 +37,7 @@ import me.zhanghai.android.files.provider.common.PathObservableProvider
 import me.zhanghai.android.files.provider.common.Searchable
 import me.zhanghai.android.files.provider.common.WalkFileTreeSearchable
 import me.zhanghai.android.files.provider.common.WatchServicePathObservable
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.provider.common.toAccessModes
 import me.zhanghai.android.files.provider.common.toByteString
@@ -118,6 +119,9 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     override fun newInputStream(file: Path, vararg options: OpenOption): InputStream {
         file as? WebDavPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         openOptions.checkForWebDav()
         if (openOptions.write) {
             throw UnsupportedOperationException(StandardOpenOption.WRITE.toString())
@@ -160,6 +164,7 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     @Throws(IOException::class)
     override fun newOutputStream(file: Path, vararg options: OpenOption): OutputStream {
         file as? WebDavPath ?: throw ProviderMismatchException(file.toString())
+        file.checkWritable()
         val optionsSet = mutableSetOf(*options)
         if (optionsSet.isEmpty()) {
             optionsSet += StandardOpenOption.CREATE
@@ -211,6 +216,9 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     ): SeekableByteChannel {
         file as? WebDavPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         openOptions.checkForWebDav()
         if (openOptions.write && !openOptions.truncateExisting) {
             throw UnsupportedOperationException("Missing ${StandardOpenOption.TRUNCATE_EXISTING}")
@@ -269,6 +277,7 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     @Throws(IOException::class)
     override fun createDirectory(directory: Path, vararg attributes: FileAttribute<*>) {
         directory as? WebDavPath ?: throw ProviderMismatchException(directory.toString())
+        directory.checkWritable()
         if (attributes.isNotEmpty()) {
             throw UnsupportedOperationException(attributes.contentToString())
         }
@@ -300,6 +309,7 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     @Throws(IOException::class)
     override fun delete(path: Path) {
         path as? WebDavPath ?: throw ProviderMismatchException(path.toString())
+        path.checkWritable()
         try {
             Client.delete(path)
         } catch (e: DavException) {
@@ -324,6 +334,7 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     override fun copy(source: Path, target: Path, vararg options: CopyOption) {
         source as? WebDavPath ?: throw ProviderMismatchException(source.toString())
         target as? WebDavPath ?: throw ProviderMismatchException(target.toString())
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         WebDavCopyMove.copy(source, target, copyOptions)
     }
@@ -332,6 +343,8 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     override fun move(source: Path, target: Path, vararg options: CopyOption) {
         source as? WebDavPath ?: throw ProviderMismatchException(source.toString())
         target as? WebDavPath ?: throw ProviderMismatchException(target.toString())
+        source.checkWritable()
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         WebDavCopyMove.move(source, target, copyOptions)
     }

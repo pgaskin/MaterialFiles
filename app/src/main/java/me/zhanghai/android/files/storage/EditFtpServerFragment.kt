@@ -169,6 +169,7 @@ class EditFtpServerFragment : Fragment() {
                 }
                 binding.pathEdit.setText(server.relativePath)
                 binding.nameEdit.setText(server.customName)
+                binding.readOnlyCheck.isChecked = Storages.isReadOnly(server)
                 mode = authority.mode
                 encoding = authority.encoding
             } else {
@@ -266,7 +267,7 @@ class EditFtpServerFragment : Fragment() {
 
     private fun saveOrAdd() {
         val server = getServerOrSetError() ?: return
-        Storages.addOrReplace(server)
+        Storages.addOrReplace(server, binding.readOnlyCheck.isChecked)
         setResult(Activity.RESULT_OK)
         finish()
     }
@@ -289,7 +290,7 @@ class EditFtpServerFragment : Fragment() {
                 binding.removeOrAddButton.isEnabled = !isConnecting
             }
             is ActionState.Success -> {
-                Storages.addOrReplace(state.argument)
+                Storages.addOrReplace(state.argument, binding.readOnlyCheck.isChecked)
                 setResult(Activity.RESULT_OK)
                 finish()
             }

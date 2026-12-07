@@ -36,6 +36,7 @@ import me.zhanghai.android.files.provider.common.PathObservableProvider
 import me.zhanghai.android.files.provider.common.Searchable
 import me.zhanghai.android.files.provider.common.WalkFileTreeSearchable
 import me.zhanghai.android.files.provider.common.WatchServicePathObservable
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.provider.common.decodedQueryByteString
 import me.zhanghai.android.files.provider.common.toAccessModes
@@ -124,6 +125,9 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     override fun newInputStream(file: Path, vararg options: OpenOption): InputStream {
         file as? FtpPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         openOptions.checkForFtp()
         if (openOptions.write) {
             throw UnsupportedOperationException(StandardOpenOption.WRITE.toString())
@@ -166,6 +170,7 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     @Throws(IOException::class)
     override fun newOutputStream(file: Path, vararg options: OpenOption): OutputStream {
         file as? FtpPath ?: throw ProviderMismatchException(file.toString())
+        file.checkWritable()
         val optionsSet = mutableSetOf(*options)
         if (optionsSet.isEmpty()) {
             optionsSet += StandardOpenOption.CREATE
@@ -217,6 +222,9 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     ): SeekableByteChannel {
         file as? FtpPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         openOptions.checkForFtp()
         if (openOptions.write && !openOptions.truncateExisting) {
             throw UnsupportedOperationException("Missing ${StandardOpenOption.TRUNCATE_EXISTING}")
@@ -275,6 +283,7 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     @Throws(IOException::class)
     override fun createDirectory(directory: Path, vararg attributes: FileAttribute<*>) {
         directory as? FtpPath ?: throw ProviderMismatchException(directory.toString())
+        directory.checkWritable()
         if (attributes.isNotEmpty()) {
             throw UnsupportedOperationException(attributes.contentToString())
         }
@@ -306,6 +315,7 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     @Throws(IOException::class)
     override fun delete(path: Path) {
         path as? FtpPath ?: throw ProviderMismatchException(path.toString())
+        path.checkWritable()
         try {
             Client.delete(path)
         } catch (e: IOException) {
@@ -333,6 +343,7 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     override fun copy(source: Path, target: Path, vararg options: CopyOption) {
         source as? FtpPath ?: throw ProviderMismatchException(source.toString())
         target as? FtpPath ?: throw ProviderMismatchException(target.toString())
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         FtpCopyMove.copy(source, target, copyOptions)
     }
@@ -341,6 +352,8 @@ object FtpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     override fun move(source: Path, target: Path, vararg options: CopyOption) {
         source as? FtpPath ?: throw ProviderMismatchException(source.toString())
         target as? FtpPath ?: throw ProviderMismatchException(target.toString())
+        source.checkWritable()
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         FtpCopyMove.move(source, target, copyOptions)
     }

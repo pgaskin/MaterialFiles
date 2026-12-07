@@ -9,6 +9,7 @@ import at.bitfire.dav4jvm.exception.DavException
 import java8.nio.file.LinkOption
 import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.FileTime
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.webdav.client.Client
 import java.io.IOException
 
@@ -33,6 +34,7 @@ internal class WebDavFileAttributeView(
         lastAccessTime: FileTime?,
         createTime: FileTime?
     ) {
+        path.checkWritable()
         if (lastModifiedTime == null) {
             // Only throw if caller is trying to set only last access time and/or create time, so
             // that foreign copy move can still set last modified time.

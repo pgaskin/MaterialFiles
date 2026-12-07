@@ -32,6 +32,10 @@ object Settings {
             listOf(FileSystemRoot(null, true), PrimaryStorageVolume(null, true))
         )
 
+    // Kept apart from the storages so that their stored format doesn't change.
+    val READ_ONLY_STORAGES: SettingLiveData<List<Long>> =
+        ParcelValueSettingLiveData(R.string.pref_key_read_only_storages, emptyList())
+
     val FILE_LIST_DEFAULT_DIRECTORY: SettingLiveData<Path> =
         ParcelValueSettingLiveData(
             R.string.pref_key_file_list_default_directory,

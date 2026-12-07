@@ -17,6 +17,7 @@ import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringBuilder
 import me.zhanghai.android.files.provider.common.ByteStringListPathCreator
+import me.zhanghai.android.files.provider.common.ReadOnlyFileSystems
 import me.zhanghai.android.files.provider.common.toByteString
 import me.zhanghai.android.files.provider.smb.client.Authority
 import me.zhanghai.android.files.util.readParcelable
@@ -58,7 +59,7 @@ internal class SmbFileSystem(
 
     override fun isOpen(): Boolean = synchronized(lock) { isOpen }
 
-    override fun isReadOnly(): Boolean = false
+    override fun isReadOnly(): Boolean = ReadOnlyFileSystems.isReadOnly(this)
 
     override fun getSeparator(): String = SEPARATOR_STRING
 

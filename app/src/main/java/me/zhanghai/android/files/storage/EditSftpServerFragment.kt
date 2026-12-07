@@ -161,6 +161,7 @@ class EditSftpServerFragment : Fragment() {
                 }
                 binding.pathEdit.setText(server.relativePath)
                 binding.nameEdit.setText(server.customName)
+                binding.readOnlyCheck.isChecked = Storages.isReadOnly(server)
             }
         }
     }
@@ -237,7 +238,7 @@ class EditSftpServerFragment : Fragment() {
 
     private fun saveOrAdd() {
         val server = getServerOrSetError() ?: return
-        Storages.addOrReplace(server)
+        Storages.addOrReplace(server, binding.readOnlyCheck.isChecked)
         finish()
     }
 
@@ -259,7 +260,7 @@ class EditSftpServerFragment : Fragment() {
                 binding.removeOrAddButton.isEnabled = !isConnecting
             }
             is ActionState.Success -> {
-                Storages.addOrReplace(state.argument)
+                Storages.addOrReplace(state.argument, binding.readOnlyCheck.isChecked)
                 finish()
             }
             is ActionState.Error -> {

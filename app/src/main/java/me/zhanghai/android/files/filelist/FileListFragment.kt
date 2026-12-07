@@ -632,6 +632,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onCurrentPathChanged(path: Path) {
         RecentDirectories.setWindowDirectory(viewModel, path)
+        updateSpeedDialView()
         updateOverlayToolbar()
         updateBottomToolbar()
     }
@@ -1173,7 +1174,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             val isShowingRecentDirectories = viewModel.isShowingRecentDirectories
             menu.findItem(R.id.action_open).isEnabled = !isShowingRecentDirectories
-            menu.findItem(R.id.action_create).isEnabled = !isShowingRecentDirectories
+            menu.findItem(R.id.action_create).isEnabled = !isShowingRecentDirectories &&
+                !viewModel.currentPath.fileSystem.isReadOnly
         } else {
             val pasteState = viewModel.pasteState
             val files = pasteState.files
@@ -1599,7 +1601,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         } else {
             R.id.recyclerView
         }
-        if (isShowingRecentDirectories) {
+        updateSpeedDialView()
+    }
+
+    private fun updateSpeedDialView() {
+        if (viewModel.isShowingRecentDirectories || viewModel.currentPath.fileSystem.isReadOnly) {
             binding.speedDialView.close()
             binding.speedDialView.hide()
         } else {

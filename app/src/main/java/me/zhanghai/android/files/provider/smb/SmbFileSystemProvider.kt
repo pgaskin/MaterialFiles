@@ -32,6 +32,7 @@ import me.zhanghai.android.files.provider.common.PathObservableProvider
 import me.zhanghai.android.files.provider.common.Searchable
 import me.zhanghai.android.files.provider.common.WalkFileTreeSearchable
 import me.zhanghai.android.files.provider.common.WatchServicePathObservable
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.provider.common.toAccessModes
 import me.zhanghai.android.files.provider.common.toByteString
@@ -139,6 +140,9 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     ): SeekableByteChannel {
         file as? SmbPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         val desiredAccess = openOptions.toSmbDesiredAccess()
         val fileAttributes = openOptions.toSmbFileAttributes()
         val shareAccess = openOptions.toSmbShareAccess()
@@ -175,6 +179,7 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     @Throws(IOException::class)
     override fun createDirectory(directory: Path, vararg attributes: FileAttribute<*>) {
         directory as? SmbPath ?: throw ProviderMismatchException(directory.toString())
+        directory.checkWritable()
         if (attributes.isNotEmpty()) {
             throw UnsupportedOperationException(attributes.contentToString())
         }
@@ -187,6 +192,7 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
 
     override fun createSymbolicLink(link: Path, target: Path, vararg attributes: FileAttribute<*>) {
         link as? SmbPath ?: throw ProviderMismatchException(link.toString())
+        link.checkWritable()
         val targetString: String
         val isRelative: Boolean
         when (target) {
@@ -221,6 +227,7 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
 
     override fun createLink(link: Path, existing: Path) {
         link as? SmbPath ?: throw ProviderMismatchException(link.toString())
+        link.checkWritable()
         existing as? SmbPath ?: throw ProviderMismatchException(existing.toString())
         try {
             Client.createLink(existing, link, true)
@@ -233,6 +240,7 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     @Throws(IOException::class)
     override fun delete(path: Path) {
         path as? SmbPath ?: throw ProviderMismatchException(path.toString())
+        path.checkWritable()
         try {
             Client.delete(path)
         } catch (e: ClientException) {
@@ -255,6 +263,7 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     override fun copy(source: Path, target: Path, vararg options: CopyOption) {
         source as? SmbPath ?: throw ProviderMismatchException(source.toString())
         target as? SmbPath ?: throw ProviderMismatchException(target.toString())
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         SmbCopyMove.copy(source, target, copyOptions)
     }
@@ -263,6 +272,8 @@ object SmbFileSystemProvider : FileSystemProvider(), PathObservableProvider, Sea
     override fun move(source: Path, target: Path, vararg options: CopyOption) {
         source as? SmbPath ?: throw ProviderMismatchException(source.toString())
         target as? SmbPath ?: throw ProviderMismatchException(target.toString())
+        source.checkWritable()
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         SmbCopyMove.move(source, target, copyOptions)
     }

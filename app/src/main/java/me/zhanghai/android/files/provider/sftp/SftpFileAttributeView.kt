@@ -12,6 +12,7 @@ import me.zhanghai.android.files.provider.common.PosixFileAttributeView
 import me.zhanghai.android.files.provider.common.PosixFileModeBit
 import me.zhanghai.android.files.provider.common.PosixGroup
 import me.zhanghai.android.files.provider.common.PosixUser
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.common.toInt
 import me.zhanghai.android.files.provider.sftp.client.Client
 import me.zhanghai.android.files.provider.sftp.client.ClientException
@@ -35,6 +36,7 @@ internal class SftpFileAttributeView(
         lastAccessTime: FileTime?,
         createTime: FileTime?
     ) {
+        path.checkWritable()
         if (lastAccessTime == null && lastModifiedTime == null) {
             // Only throw if caller is trying to set only create time, so that foreign copy move can
             // still set other times.
@@ -70,6 +72,7 @@ internal class SftpFileAttributeView(
 
     @Throws(IOException::class)
     override fun setOwner(owner: PosixUser) {
+        path.checkWritable()
         if (noFollowLinks) {
             throw UnsupportedOperationException(LinkOption.NOFOLLOW_LINKS.toString())
         }
@@ -89,6 +92,7 @@ internal class SftpFileAttributeView(
 
     @Throws(IOException::class)
     override fun setGroup(group: PosixGroup) {
+        path.checkWritable()
         if (noFollowLinks) {
             throw UnsupportedOperationException(LinkOption.NOFOLLOW_LINKS.toString())
         }
@@ -108,6 +112,7 @@ internal class SftpFileAttributeView(
 
     @Throws(IOException::class)
     override fun setMode(mode: Set<PosixFileModeBit>) {
+        path.checkWritable()
         if (noFollowLinks) {
             throw UnsupportedOperationException("Cannot set mode for symbolic links")
         }

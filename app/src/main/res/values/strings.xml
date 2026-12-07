@@ -681,6 +681,8 @@
     <string name="storage_edit_webdav_server_connect_and_add">Connect and add</string>
     <string name="storage_edit_webdav_server_add">Add</string>
 
+    <string name="storage_edit_server_read_only">Read-only</string>
+
     <string name="navigation_storage_subtitle_format">%1$s free of %2$s</string>
     <string name="navigation_recent_directories">Recent</string>
     <string name="navigation_add_storage">Add storage…</string>

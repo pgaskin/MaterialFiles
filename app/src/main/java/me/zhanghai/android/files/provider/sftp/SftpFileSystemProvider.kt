@@ -30,6 +30,7 @@ import me.zhanghai.android.files.provider.common.PosixFileMode
 import me.zhanghai.android.files.provider.common.Searchable
 import me.zhanghai.android.files.provider.common.WalkFileTreeSearchable
 import me.zhanghai.android.files.provider.common.WatchServicePathObservable
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.provider.common.toAccessModes
 import me.zhanghai.android.files.provider.common.toByteString
@@ -130,6 +131,9 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
     ): SeekableByteChannel {
         file as? SftpPath ?: throw ProviderMismatchException(file.toString())
         val openOptions = options.toOpenOptions()
+        if (openOptions.write || openOptions.deleteOnClose) {
+            file.checkWritable()
+        }
         val flags = openOptions.toSftpFlags()
         val sftpAttributes = (PosixFileMode.fromAttributes(attributes)
             ?: PosixFileMode.CREATE_FILE_DEFAULT).toSftpAttributes()
@@ -161,7 +165,8 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
     @Throws(IOException::class)
     override fun createDirectory(directory: Path, vararg attributes: FileAttribute<*>) {
         directory as? SftpPath ?: throw ProviderMismatchException(directory.toString())
-        val sftpAttributes = (PosixFileMode.fromAttributes(attributes)
+        directory.checkWritable()
+        val sftpAttributes =(PosixFileMode.fromAttributes(attributes)
             ?: PosixFileMode.CREATE_DIRECTORY_DEFAULT).toSftpAttributes()
         try {
             Client.mkdir(directory, sftpAttributes)
@@ -172,6 +177,7 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
 
     override fun createSymbolicLink(link: Path, target: Path, vararg attributes: FileAttribute<*>) {
         link as? SftpPath ?: throw ProviderMismatchException(link.toString())
+        link.checkWritable()
         val targetString = when (target) {
             is SftpPath -> target.toString()
             is ByteStringPath -> target.toString()
@@ -196,6 +202,7 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
     @Throws(IOException::class)
     override fun delete(path: Path) {
         path as? SftpPath ?: throw ProviderMismatchException(path.toString())
+        path.checkWritable()
         try {
             Client.remove(path)
         } catch (e: ClientException) {
@@ -217,6 +224,7 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
     override fun copy(source: Path, target: Path, vararg options: CopyOption) {
         source as? SftpPath ?: throw ProviderMismatchException(source.toString())
         target as? SftpPath ?: throw ProviderMismatchException(target.toString())
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         SftpCopyMove.copy(source, target, copyOptions)
     }
@@ -225,6 +233,8 @@ object SftpFileSystemProvider : FileSystemProvider(), PathObservableProvider, Se
     override fun move(source: Path, target: Path, vararg options: CopyOption) {
         source as? SftpPath ?: throw ProviderMismatchException(source.toString())
         target as? SftpPath ?: throw ProviderMismatchException(target.toString())
+        source.checkWritable()
+        target.checkWritable()
         val copyOptions = options.toCopyOptions()
         SftpCopyMove.move(source, target, copyOptions)
     }

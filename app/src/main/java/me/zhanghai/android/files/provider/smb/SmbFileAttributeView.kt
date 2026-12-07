@@ -9,6 +9,7 @@ import com.hierynomus.msfscc.fileinformation.FileBasicInformation
 import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
+import me.zhanghai.android.files.provider.common.checkWritable
 import me.zhanghai.android.files.provider.smb.client.Client
 import me.zhanghai.android.files.provider.smb.client.ClientException
 import me.zhanghai.android.files.provider.smb.client.FileInformation
@@ -40,6 +41,7 @@ internal class SmbFileAttributeView(
         lastAccessTime: FileTime?,
         createTime: FileTime?
     ) {
+        path.checkWritable()
         if (createTime == null && lastAccessTime == null && lastModifiedTime == null) {
             return
         }
