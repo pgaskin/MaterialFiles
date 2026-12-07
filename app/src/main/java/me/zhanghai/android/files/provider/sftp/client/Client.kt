@@ -9,6 +9,8 @@ import java8.nio.channels.SeekableByteChannel
 import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
+import net.schmizz.keepalive.KeepAliveProvider
+import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
@@ -29,6 +31,7 @@ object Client {
     @Volatile
     lateinit var authenticator: Authenticator
 
+    private const val KEEP_ALIVE_INTERVAL_SECONDS = 15
     private const val WINDOW_SIZE = 8L * 1024 * 1024
 
     private val connections = mutableMapOf<Authority, Connection>()
@@ -281,7 +284,11 @@ object Client {
             }
             val authentication = authenticator.getAuthentication(authority)
                 ?: throw ClientException("No authentication found for $authority")
-            val sshClient = SSHClient().apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            // Without keep-alive a dead connection is only noticed once the TCP stack gives up,
+            // and until then every request has to time out.
+            val config = DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE }
+            val sshClient = SSHClient(config).apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            sshClient.connection.keepAlive.keepAliveInterval = KEEP_ALIVE_INTERVAL_SECONDS
             // The server can't send more than this per round trip, and the default of 2 MiB is
             // what limits the download speed on a fast connection with some latency.
             sshClient.connection.windowSize = WINDOW_SIZE
