@@ -44,12 +44,11 @@ class FileByteChannel(
 
     private var position = 0L
 
-    // Chunks at or after the position, contiguous and ordered by offset. When not empty, the first
-    // one contains the position.
+    // Contiguous and ordered by offset. The chunks before readIndex are behind the position, kept
+    // so that a short backward seek doesn't need a round trip. The chunk at readIndex, if any,
+    // contains the position.
     private val readChunks = ArrayDeque<ReadChunk>()
-
-    // Chunks right before readChunks, kept so that a short backward seek doesn't need a round trip.
-    private val readBackChunks = ArrayDeque<ReadChunk>()
+    private var readIndex = 0
 
     private var readLength = limits.readLength
 
@@ -90,10 +89,8 @@ class FileByteChannel(
             destination.put(chunk.data!!, chunk.dataOffset + chunkPosition, length)
             position += length
             if (position == chunk.end) {
-                readBackChunks.addLast(readChunks.removeFirst())
-                while (readBackChunks.first().end <= position - READ_BACK_SIZE) {
-                    readBackChunks.removeFirst()
-                }
+                ++readIndex
+                trimReads()
             }
             try {
                 sendReads()
@@ -179,8 +176,8 @@ class FileByteChannel(
                 // Ignored.
                 return@io
             }
-            seekReads(newPosition)
             position = newPosition
+            seekReads()
         }
         return this
     }
@@ -283,7 +280,15 @@ class FileByteChannel(
                 readLength = readLength.coerceAtMost(chunk.shortLength)
                     .coerceAtLeast(MIN_READ_LENGTH)
             }
-            if (chunk.length in 1 until requestedLength) {
+            if (index <= readIndex) {
+                if (chunk.length != requestedLength || chunk.exception != null) {
+                    // Nothing before the position is worth another request, so drop what is no
+                    // longer contiguous with the rest.
+                    repeat(index) { readChunks.removeFirst() }
+                    readIndex -= index
+                    index = 0
+                }
+            } else if (chunk.length in 1 until requestedLength) {
                 // Read the rest so that the chunks stay contiguous.
                 val restChunk = try {
                     sendRead(chunk.end, requestedLength - chunk.length, chunk.length)
@@ -317,7 +322,7 @@ class FileByteChannel(
     private fun awaitFirstReadChunk(): ReadChunk? {
         while (true) {
             sendReads()
-            val chunk = readChunks.first()
+            val chunk = readChunks[readIndex]
             if (!chunk.isResolved) {
                 try {
                     chunk.promise.retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
@@ -340,7 +345,10 @@ class FileByteChannel(
                 chunk.length == 0 -> return null
                 // Skipped by a seek before the response arrived, and then it turned out to be
                 // short.
-                position >= chunk.end -> readBackChunks.addLast(readChunks.removeFirst())
+                position >= chunk.end -> {
+                    ++readIndex
+                    trimReads()
+                }
                 else -> return chunk
             }
         }
@@ -362,8 +370,8 @@ class FileByteChannel(
                 inFlightSize += chunk.length
             }
         }
-        var end = if (readChunks.isEmpty()) position else readChunks.last().end
-        while (readChunks.isEmpty()
+        var end = if (readIndex == readChunks.size) position else readChunks.last().end
+        while (readIndex == readChunks.size
             || (end - position < MAX_READ_AHEAD_SIZE && inFlightSize < maxInFlightSize)) {
             readChunks.addLast(sendRead(end, length, 0))
             inFlightSize += length
@@ -387,24 +395,31 @@ class FileByteChannel(
             .readFileAttributes()
             .size
 
-    private fun seekReads(newPosition: Long) {
-        val start = (readBackChunks.firstOrNull() ?: readChunks.firstOrNull())?.offset
-        val end = (readChunks.lastOrNull() ?: readBackChunks.lastOrNull())?.end
-        if (start == null || end == null || newPosition !in start until end) {
+    private fun seekReads() {
+        if (readChunks.isEmpty() || position < readChunks.first().offset
+            || position >= readChunks.last().end) {
             clearReads()
             return
         }
-        while (readChunks.isNotEmpty() && readChunks.first().end <= newPosition) {
-            readBackChunks.addLast(readChunks.removeFirst())
+        while (readIndex < readChunks.size && readChunks[readIndex].end <= position) {
+            ++readIndex
         }
-        while (readBackChunks.isNotEmpty() && readBackChunks.last().end > newPosition) {
-            readChunks.addFirst(readBackChunks.removeLast())
+        while (readIndex > 0 && readChunks[readIndex - 1].end > position) {
+            --readIndex
+        }
+        trimReads()
+    }
+
+    private fun trimReads() {
+        while (readIndex > 0 && readChunks.first().end <= position - READ_BACK_SIZE) {
+            readChunks.removeFirst()
+            --readIndex
         }
     }
 
     private fun clearReads() {
         readChunks.clear()
-        readBackChunks.clear()
+        readIndex = 0
     }
 
     // Waits until at most maxPendingWrites writes are unacknowledged. An error from a write is
