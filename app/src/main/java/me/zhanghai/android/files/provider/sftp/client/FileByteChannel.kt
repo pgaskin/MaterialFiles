@@ -535,7 +535,11 @@ class FileByteChannel(
                         length = 0
                     }
                     PacketType.DATA -> {
-                        length = response.readUInt32AsInt().coerceAtMost(length)
+                        val dataLength = response.readUInt32AsInt()
+                        if (dataLength !in 0..response.available()) {
+                            throw SFTPException("Invalid data length $dataLength")
+                        }
+                        length = dataLength.coerceAtMost(length)
                         data = response.array()
                         dataOffset = response.rpos()
                     }

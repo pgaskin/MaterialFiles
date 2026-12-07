@@ -34,6 +34,8 @@ class Limits(val readLength: Int, val writeLength: Int) {
 
         // 0 means the server didn't specify a limit.
         private fun Long.toLength(): Int =
-            if (this in 1..MAX_LENGTH) toInt() else if (this == 0L) DEFAULT_LENGTH else MAX_LENGTH
+            if (this in DEFAULT_LENGTH..MAX_LENGTH) toInt()
+            else if (this in 0 until DEFAULT_LENGTH) DEFAULT_LENGTH
+            else MAX_LENGTH
     }
 }
