@@ -396,8 +396,8 @@ object Client {
                 e.printStackTrace()
                 Limits.DEFAULT
             }
-            return FileClient(client, limits, RequestSender(client.sftpEngine))
-                .also { connection.fileClient = it }
+            val sender = RequestSender(client.sftpEngine) { connection.sshClient.socket.closeSafe() }
+            return FileClient(client, limits, sender).also { connection.fileClient = it }
         }
     }
 
