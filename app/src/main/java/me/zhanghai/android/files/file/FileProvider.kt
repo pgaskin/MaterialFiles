@@ -298,6 +298,8 @@ class FileProvider : ContentProvider() {
                 val channelSize = try {
                     channel.read(buffer)
                 } catch (e: IOException) {
+                    // Where the channel is at after a failure is unknown.
+                    this.offset = -1
                     throw e.toErrnoException()
                 }
                 if (channelSize == -1) {
@@ -323,6 +325,8 @@ class FileProvider : ContentProvider() {
             return try {
                 channel.write(buffer)
             } catch (e: IOException) {
+                // Where the channel is at after a failure is unknown.
+                this.offset = -1
                 throw e.toErrnoException()
             }.also { this.offset += it.toLong() }
         }

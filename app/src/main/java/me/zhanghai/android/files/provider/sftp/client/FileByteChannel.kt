@@ -150,12 +150,13 @@ class FileByteChannel(
                 offset += length
             }
             pendingWritesEnd = offset
+            if (isSync) {
+                // The position must stay where it was if the write turns out to have failed.
+                awaitWrites(0)
+            }
             position = offset
             if (isAppend) {
                 appendPosition = offset
-            }
-            if (isSync) {
-                awaitWrites(0)
             }
             remaining
         }
