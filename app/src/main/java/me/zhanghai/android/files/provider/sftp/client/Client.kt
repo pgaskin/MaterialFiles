@@ -9,11 +9,15 @@ import java8.nio.channels.SeekableByteChannel
 import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
+import me.zhanghai.android.files.util.findCauseByClass
+import net.schmizz.keepalive.KeepAliveProvider
+import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.RemoteFile
+import net.schmizz.sshj.sftp.RemoteFileAccessor
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
@@ -21,15 +25,24 @@ import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier
 import net.schmizz.sshj.userauth.UserAuthException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.Collections
+import java.util.EnumSet
 import java.util.WeakHashMap
+import java.util.concurrent.TimeUnit
 import java8.nio.file.Path as Java8Path
 
 object Client {
     @Volatile
     lateinit var authenticator: Authenticator
 
-    private val clients = mutableMapOf<Authority, SFTPClient>()
+    private const val KEEP_ALIVE_INTERVAL_SECONDS = 15
+    private const val WINDOW_SIZE = 8L * 1024 * 1024
+
+    private const val COPY_DATA_LENGTH = 32L * 1024 * 1024
+    private const val COPY_DATA_TIMEOUT_MILLIS = 5L * 60 * 1000
+
+    private val connections = mutableMapOf<Authority, Connection>()
 
     private val directoryFileAttributesCache =
         Collections.synchronizedMap(WeakHashMap<Path, FileAttributes>())
@@ -42,6 +55,106 @@ object Client {
         } catch (e: IOException) {
             throw ClientException(e)
         }
+    }
+
+    // Copies a regular file on the server without transferring its data. Returns false without
+    // leaving a target behind if the server can't do this.
+    // @see https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-extensions-00#section-7
+    @Throws(ClientException::class, InterruptedIOException::class)
+    fun copyData(
+        source: Path,
+        target: Path,
+        targetFlags: Set<OpenMode>,
+        targetAttributes: FileAttributes,
+        listener: ((Long) -> Unit)?
+    ): Boolean {
+        if (target.authority != source.authority) {
+            return false
+        }
+        val connection = getConnection(source.authority)
+        if (!RemoteFileAccessor.hasServerExtension(connection.client.sftpEngine, "copy-data")) {
+            return false
+        }
+        // The server works on one request per session at a time, so anything else on the same
+        // session would be stuck behind the copy.
+        val client = try {
+            connection.sshClient.newSFTPClient()
+        } catch (e: IOException) {
+            e.printStackTrace()
+            return false
+        }
+        var supported = true
+        try {
+            val engine = client.sftpEngine
+            client.open(source.remotePath, EnumSet.of(OpenMode.READ)).use { sourceFile ->
+                val targetFile = client.open(target.remotePath, targetFlags, targetAttributes)
+                var successful = false
+                try {
+                    // Copied in parts to be able to report progress.
+                    val size = sourceFile.length()
+                    var offset = 0L
+                    while (true) {
+                        if (Thread.interrupted()) {
+                            throw InterruptedIOException()
+                        }
+                        // A length of 0 copies until the end of file, which is done last because
+                        // the size may be wrong or outdated.
+                        val length = (size - offset).coerceIn(0, COPY_DATA_LENGTH)
+                        val request = engine.newExtendedRequest("copy-data")
+                            .putString(RemoteFileAccessor.getHandle(sourceFile))
+                            .putUInt64(offset)
+                            .putUInt64(length)
+                            .putString(RemoteFileAccessor.getHandle(targetFile))
+                            .putUInt64(offset)
+                        try {
+                            engine.request(request)
+                                .retrieve(COPY_DATA_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                                .ensureStatusPacketIsOK()
+                        } catch (e: SFTPException) {
+                            if (offset == 0L && (e.statusCode == Response.StatusCode.OP_UNSUPPORTED
+                                    || e.statusCode == Response.StatusCode.FAILURE)) {
+                                // Let a regular copy find out if there's an actual problem.
+                                e.printStackTrace()
+                                supported = false
+                                break
+                            }
+                            throw e
+                        }
+                        if (length == 0L) {
+                            break
+                        }
+                        offset += length
+                        listener?.invoke(length)
+                    }
+                    successful = supported
+                } finally {
+                    try {
+                        targetFile.close()
+                    } finally {
+                        if (!successful) {
+                            try {
+                                client.rm(target.remotePath)
+                            } catch (e: IOException) {
+                                e.printStackTrace()
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: IOException) {
+            if (e.findCauseByClass<InterruptedException>() != null) {
+                throw InterruptedIOException().apply { initCause(e) }
+            }
+            throw ClientException(e)
+        } finally {
+            client.closeSafe()
+        }
+        if (supported) {
+            LocalWatchService.onEntryCreated(target as Java8Path)
+        }
+        return supported
     }
 
     @Throws(ClientException::class)
@@ -84,11 +197,18 @@ object Client {
     fun openByteChannel(
         path: Path,
         flags: Set<OpenMode>,
-        attributes: FileAttributes
+        attributes: FileAttributes,
+        sync: Boolean
     ): SeekableByteChannel {
-        val file = open(path, flags, attributes)
+        val fileClient = getFileClient(path.authority)
+        val file = try {
+            fileClient.client.open(path.remotePath, flags, attributes)
+        } catch (e: IOException) {
+            throw ClientException(e)
+        }
         return NotifyEntryModifiedSeekableByteChannel(
-            FileByteChannel(file, flags.contains(OpenMode.APPEND)), path as Java8Path
+            FileByteChannel(file, flags.contains(OpenMode.APPEND), sync, fileClient.limits),
+            path as Java8Path
         )
     }
 
@@ -224,20 +344,62 @@ object Client {
     }
 
     @Throws(ClientException::class)
-    private fun getClient(authority: Authority): SFTPClient {
-        synchronized(clients) {
-            var client = clients[authority]
-            if (client != null) {
-                if (client.sftpEngine.subsystem.isOpen) {
-                    return client
+    private fun getClient(authority: Authority): SFTPClient = getConnection(authority).client
+
+    // File data goes through its own SFTP session where possible, so that other requests don't have
+    // to wait behind the responses for everything that's in flight for open files.
+    @Throws(ClientException::class)
+    private fun getFileClient(authority: Authority): FileClient {
+        synchronized(connections) {
+            val connection = getConnection(authority)
+            connection.fileClient?.let {
+                if (it.client.sftpEngine.subsystem.isOpen) {
+                    return it
+                }
+                if (it.client !== connection.client) {
+                    it.client.closeSafe()
+                }
+                connection.fileClient = null
+            }
+            val client = try {
+                connection.sshClient.newSFTPClient()
+            } catch (e: IOException) {
+                // The server may not allow another session.
+                e.printStackTrace()
+                connection.client
+            }
+            val limits = try {
+                Limits.query(client.sftpEngine)
+            } catch (e: IOException) {
+                e.printStackTrace()
+                Limits.DEFAULT
+            }
+            return FileClient(client, limits).also { connection.fileClient = it }
+        }
+    }
+
+    @Throws(ClientException::class)
+    private fun getConnection(authority: Authority): Connection {
+        synchronized(connections) {
+            val connection = connections[authority]
+            if (connection != null) {
+                if (connection.client.sftpEngine.subsystem.isOpen) {
+                    return connection
                 } else {
-                    client.closeSafe()
-                    clients -= authority
+                    connection.sshClient.closeSafe()
+                    connections -= authority
                 }
             }
             val authentication = authenticator.getAuthentication(authority)
                 ?: throw ClientException("No authentication found for $authority")
-            val sshClient = SSHClient().apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            // Without keep-alive a dead connection is only noticed once the TCP stack gives up,
+            // and until then every request has to time out.
+            val config = DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE }
+            val sshClient = SSHClient(config).apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            sshClient.connection.keepAlive.keepAliveInterval = KEEP_ALIVE_INTERVAL_SECONDS
+            // The server can't send more than this per round trip, and the default of 2 MiB is
+            // what limits the download speed on a fast connection with some latency.
+            sshClient.connection.windowSize = WINDOW_SIZE
             try {
                 sshClient.connect(authority.host, authority.port)
             } catch (e: IOException) {
@@ -253,11 +415,21 @@ object Client {
                 sshClient.closeSafe()
                 throw ClientException(e)
             }
-            client = sshClient.newSFTPClient()
-            clients[authority] = client
-            return client
+            val client = try {
+                sshClient.newSFTPClient()
+            } catch (e: IOException) {
+                sshClient.closeSafe()
+                throw ClientException(e)
+            }
+            return Connection(sshClient, client).also { connections[authority] = it }
         }
     }
+
+    private class Connection(val sshClient: SSHClient, val client: SFTPClient) {
+        var fileClient: FileClient? = null
+    }
+
+    private class FileClient(val client: SFTPClient, val limits: Limits)
 
     interface Path {
         val authority: Authority

@@ -35,10 +35,4 @@ internal fun OpenOptions.toSftpFlags(): Set<OpenMode> =
         if (deleteOnClose) {
             throw UnsupportedOperationException(StandardOpenOption.DELETE_ON_CLOSE.toString())
         }
-        if (sync) {
-            throw UnsupportedOperationException(StandardOpenOption.SYNC.toString())
-        }
-        if (dsync) {
-            throw UnsupportedOperationException(StandardOpenOption.DSYNC.toString())
-        }
     }

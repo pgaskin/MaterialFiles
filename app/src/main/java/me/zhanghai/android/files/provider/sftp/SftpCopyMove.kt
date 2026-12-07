@@ -83,49 +83,20 @@ internal object SftpCopyMove {
                         }
                     }
                 }
-                val sourceInputStream = try {
-                    Client.openByteChannel(source, enumSetOf(OpenMode.READ), FileAttributes.EMPTY)
+                val targetFlags = enumSetOf(OpenMode.WRITE, OpenMode.TRUNC, OpenMode.CREAT)
+                if (!copyOptions.replaceExisting) {
+                    targetFlags += OpenMode.EXCL
+                }
+                val copied = try {
+                    Client.copyData(
+                        source, target, targetFlags, sourceModeAttributes,
+                        copyOptions.progressListener
+                    )
                 } catch (e: ClientException) {
-                    throw e.toFileSystemException(source.toString())
-                }.newInputStream()
-                try {
-                    val targetFlags = enumSetOf(OpenMode.WRITE, OpenMode.TRUNC, OpenMode.CREAT)
-                    if (!copyOptions.replaceExisting) {
-                        targetFlags += OpenMode.EXCL
-                    }
-                    val targetOutputStream = try {
-                        Client.openByteChannel(target, targetFlags, sourceModeAttributes)
-                    } catch (e: ClientException) {
-                        throw e.toFileSystemException(target.toString())
-                    }.newOutputStream()
-                    var successful = false
-                    try {
-                        sourceInputStream.copyTo(
-                            targetOutputStream, copyOptions.progressIntervalMillis,
-                            copyOptions.progressListener
-                        )
-                        successful = true
-                    } finally {
-                        try {
-                            targetOutputStream.close()
-                        } catch (e: IOException) {
-                            throw ClientException(e).toFileSystemException(target.toString())
-                        } finally {
-                            if (!successful) {
-                                try {
-                                    Client.remove(target)
-                                } catch (e: ClientException) {
-                                    e.printStackTrace()
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    try {
-                        sourceInputStream.close()
-                    } catch (e: IOException) {
-                        throw ClientException(e).toFileSystemException(source.toString())
-                    }
+                    throw e.toFileSystemException(source.toString(), target.toString())
+                }
+                if (!copied) {
+                    copyRegularFile(source, target, targetFlags, sourceModeAttributes, copyOptions)
                 }
             }
             FileMode.Type.DIRECTORY -> {
@@ -209,6 +180,56 @@ internal object SftpCopyMove {
                 Client.setstat(target, attributes)
             } catch (e: ClientException) {
                 e.printStackTrace()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun copyRegularFile(
+        source: SftpPath,
+        target: SftpPath,
+        targetFlags: Set<OpenMode>,
+        targetAttributes: FileAttributes,
+        copyOptions: CopyOptions
+    ) {
+        val sourceInputStream = try {
+            Client.openByteChannel(source, enumSetOf(OpenMode.READ), FileAttributes.EMPTY, false)
+        } catch (e: ClientException) {
+            throw e.toFileSystemException(source.toString())
+        }.newInputStream()
+        try {
+            val targetOutputStream = try {
+                Client.openByteChannel(target, targetFlags, targetAttributes, false)
+            } catch (e: ClientException) {
+                throw e.toFileSystemException(target.toString())
+            }.newOutputStream()
+            var successful = false
+            try {
+                sourceInputStream.copyTo(
+                    targetOutputStream, copyOptions.progressIntervalMillis,
+                    copyOptions.progressListener
+                )
+                successful = true
+            } finally {
+                try {
+                    targetOutputStream.close()
+                } catch (e: IOException) {
+                    throw ClientException(e).toFileSystemException(target.toString())
+                } finally {
+                    if (!successful) {
+                        try {
+                            Client.remove(target)
+                        } catch (e: ClientException) {
+                            e.printStackTrace()
+                        }
+                    }
+                }
+            }
+        } finally {
+            try {
+                sourceInputStream.close()
+            } catch (e: IOException) {
+                throw ClientException(e).toFileSystemException(source.toString())
             }
         }
     }
