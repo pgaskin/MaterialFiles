@@ -28,6 +28,7 @@ class CrossfadeSubtitleToolbar : Toolbar {
         addListener(listener)
     }
 
+    private var hasNextSubtitle = false
     private var nextSubtitle: CharSequence? = null
 
     constructor(context: Context) : super(context)
@@ -38,19 +39,21 @@ class CrossfadeSubtitleToolbar : Toolbar {
         context, attrs, defStyleAttr
     )
 
-    override fun getSubtitle(): CharSequence? = nextSubtitle ?: super.getSubtitle()
+    override fun getSubtitle(): CharSequence? =
+        if (hasNextSubtitle) nextSubtitle else super.getSubtitle()
 
     override fun setSubtitle(subtitle: CharSequence?) {
         if (getSubtitle() == subtitle) {
             return
         }
-        nextSubtitle = subtitle
         ensureSubtitleAnimatorTarget()
         if (subtitleAnimator.target == null) {
             // Subtitle text view not available (yet), just delegate to super.
             super.setSubtitle(subtitle)
             return
         }
+        hasNextSubtitle = true
+        nextSubtitle = subtitle
         if (!subtitleAnimator.isRunning) {
             subtitleAnimator.start()
         }
@@ -84,7 +87,7 @@ class CrossfadeSubtitleToolbar : Toolbar {
 
         override fun onAnimationEnd(animator: Animator) {
             ensureTextUpdated()
-            if (nextSubtitle != null) {
+            if (hasNextSubtitle) {
                 isTextUpdated = false
                 animator.start()
             }
@@ -92,8 +95,9 @@ class CrossfadeSubtitleToolbar : Toolbar {
 
         private fun ensureTextUpdated() {
             if (!isTextUpdated) {
-                if (nextSubtitle != null) {
+                if (hasNextSubtitle) {
                     super@CrossfadeSubtitleToolbar.setSubtitle(nextSubtitle)
+                    hasNextSubtitle = false
                     nextSubtitle = null
                 }
                 isTextUpdated = true

@@ -403,6 +403,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             onShowingRecentDirectoriesChanged(it)
         }
         RecentDirectories.observe(viewLifecycleOwner) { onRecentDirectoriesChanged(it) }
+        viewModel.selectedRecentDirectoriesLiveData.observe(viewLifecycleOwner) {
+            onSelectedRecentDirectoriesChanged(it)
+        }
         Settings.TRACK_RECENT_DIRECTORIES.observe(viewLifecycleOwner) {
             if (!it) {
                 viewModel.isShowingRecentDirectories = false
@@ -930,14 +933,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun updateOverlayToolbar() {
         val files = viewModel.selectedFiles
-        if (files.isEmpty()) {
+        val isShowingRecentDirectories = viewModel.isShowingRecentDirectories
+        val recentDirectories = viewModel.selectedRecentDirectories
+        if (if (isShowingRecentDirectories) recentDirectories.isEmpty() else files.isEmpty()) {
             if (overlayActionMode.isActive) {
                 overlayActionMode.finish()
             }
             return
         }
         val pickOptions = viewModel.pickOptions
-        if (pickOptions != null) {
+        if (isShowingRecentDirectories) {
+            overlayActionMode.title =
+                getString(R.string.file_list_select_title_format, recentDirectories.size)
+            overlayActionMode.setMenuResource(R.menu.file_list_recent_select)
+        } else if (pickOptions != null) {
             overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
             overlayActionMode.setMenuResource(R.menu.file_list_pick)
             val menu = overlayActionMode.menu
@@ -979,7 +988,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!overlayActionMode.isActive) {
             binding.appBarLayout.setExpanded(true)
             binding.appBarLayout.addOnOffsetChangedListener(
-                AppBarLayoutExpandHackListener(binding.recyclerView)
+                AppBarLayoutExpandHackListener(
+                    if (isShowingRecentDirectories) {
+                        binding.recentRecyclerView
+                    } else {
+                        binding.recyclerView
+                    }
+                )
             )
             overlayActionMode.start(object : ToolbarActionMode.Callback {
                 override fun onToolbarActionModeMenuItemClicked(
@@ -996,6 +1011,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onOverlayActionModeMenuItemClicked(item: MenuItem): Boolean =
         when (item.itemId) {
+            R.id.action_pin -> {
+                pinRecentDirectories(viewModel.selectedRecentDirectories)
+                true
+            }
             R.id.action_open -> {
                 pickFiles(viewModel.selectedFiles)
                 true
@@ -1037,6 +1056,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onOverlayActionModeFinished() {
         viewModel.clearSelectedFiles()
+        viewModel.selectedRecentDirectories = emptySet()
     }
 
     private fun confirmReplaceFile(file: FileItem, setFileName: Boolean = true) {
@@ -1568,6 +1588,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateTitle()
         updateFileListViews()
         updateMenuItems()
+        updateOverlayToolbar()
         updateBottomToolbar()
         updateRecentEmptyView()
         binding.breadcrumbLayout.isVisible = !isShowingRecentDirectories
@@ -1589,6 +1610,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onRecentDirectoriesChanged(directories: List<RecentDirectory>) {
         recentAdapter.replace(directories)
         updateRecentEmptyView()
+        val unpinnedPaths = directories.filter { !it.isPinned }.mapTo(mutableSetOf()) { it.path }
+        viewModel.selectedRecentDirectories =
+            viewModel.selectedRecentDirectories.intersect(unpinnedPaths)
+    }
+
+    private fun onSelectedRecentDirectoriesChanged(paths: Set<Path>) {
+        updateOverlayToolbar()
+        recentAdapter.selectedPaths = paths
+    }
+
+    override fun selectRecentDirectory(directory: RecentDirectory, selected: Boolean) {
+        val path = directory.path
+        val paths = viewModel.selectedRecentDirectories
+        viewModel.selectedRecentDirectories = if (selected) paths.plusElement(path) else paths.minusElement(path)
+    }
+
+    private fun pinRecentDirectories(paths: Set<Path>) {
+        RecentDirectories.valueCompat.filter { it.path in paths }
+            .forEach { RecentDirectories.setPinned(it, true) }
     }
 
     private fun updateRecentEmptyView() {
@@ -1631,8 +1671,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
-    override fun setRecentDirectoryPinned(directory: RecentDirectory, isPinned: Boolean) {
-        RecentDirectories.setPinned(directory, isPinned)
+    override fun unpinRecentDirectory(directory: RecentDirectory) {
+        RecentDirectories.setPinned(directory, false)
     }
 
     override fun removeRecentDirectory(path: Path) {

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<me.zhanghai.android.foregroundcompat.ForegroundLinearLayout
+<me.zhanghai.android.files.ui.CheckableForegroundLinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/itemLayout"
     android:layout_width="match_parent"
     android:layout_height="@dimen/two_line_list_item_height"
     android:foreground="?selectableItemBackground"
@@ -36,28 +37,31 @@
             android:id="@+id/pathText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:ellipsize="start"
-            android:singleLine="true"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:textAppearance="?textAppearanceListItemSecondary"
             android:textColor="?android:textColorSecondary" />
     </LinearLayout>
 
     <ImageButton
-        android:id="@+id/pinButton"
+        android:id="@+id/unpinButton"
         android:layout_width="@dimen/touch_target_size"
         android:layout_height="@dimen/touch_target_size"
         android:layout_marginStart="@dimen/content_start_from_screen_edge_margin_minus_36dp_considering_at_least_8dp"
+        android:layout_marginEnd="@dimen/screen_edge_margin_minus_12dp_at_least_8dp"
         android:padding="@dimen/touch_target_icon_padding"
         android:background="?selectableItemBackgroundBorderless"
-        android:src="@drawable/pin_icon_control_normal_24dp" />
+        android:contentDescription="@string/file_list_recent_unpin"
+        android:src="@drawable/pinned_icon_control_normal_24dp" />
 
     <ImageButton
         android:id="@+id/removeButton"
         android:layout_width="@dimen/touch_target_size"
         android:layout_height="@dimen/touch_target_size"
+        android:layout_marginStart="@dimen/content_start_from_screen_edge_margin_minus_36dp_considering_at_least_8dp"
         android:layout_marginEnd="@dimen/screen_edge_margin_minus_12dp_at_least_8dp"
         android:padding="@dimen/touch_target_icon_padding"
         android:background="?selectableItemBackgroundBorderless"
         android:contentDescription="@string/remove"
         android:src="@drawable/close_icon_control_normal_24dp" />
-</me.zhanghai.android.foregroundcompat.ForegroundLinearLayout>
+</me.zhanghai.android.files.ui.CheckableForegroundLinearLayout>

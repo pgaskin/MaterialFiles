@@ -56,6 +56,20 @@ class FileListViewModel : ViewModel() {
                 return
             }
             _isShowingRecentDirectoriesLiveData.value = value
+            if (!value) {
+                selectedRecentDirectories = emptySet()
+            }
+        }
+
+    private val _selectedRecentDirectoriesLiveData = MutableLiveData(emptySet<Path>())
+    val selectedRecentDirectoriesLiveData: LiveData<Set<Path>> = _selectedRecentDirectoriesLiveData
+    var selectedRecentDirectories: Set<Path>
+        get() = _selectedRecentDirectoriesLiveData.valueCompat
+        set(value) {
+            if (_selectedRecentDirectoriesLiveData.valueCompat == value) {
+                return
+            }
+            _selectedRecentDirectoriesLiveData.value = value
         }
 
     private val _searchStateLiveData = MutableLiveData(SearchState(false, ""))
