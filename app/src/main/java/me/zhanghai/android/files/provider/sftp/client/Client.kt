@@ -10,9 +10,11 @@ import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
 import me.zhanghai.android.files.util.findCauseByClass
+import me.zhanghai.android.files.util.withInterruptCleared
 import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
@@ -129,27 +131,23 @@ object Client {
                     }
                     successful = supported
                 } finally {
-                    // Waiting for a response fails right away on an interrupted thread, which
-                    // would leave the partial target behind when cancelled.
-                    val interrupted = Thread.interrupted()
-                    try {
-                        targetFile.close()
-                    } catch (e: IOException) {
-                        if (successful) {
-                            successful = false
-                            throw e
-                        }
-                        e.printStackTrace()
-                    } finally {
-                        if (!successful) {
-                            try {
-                                client.rm(target.remotePath)
-                            } catch (e: IOException) {
-                                e.printStackTrace()
+                    withInterruptCleared {
+                        try {
+                            targetFile.close()
+                        } catch (e: IOException) {
+                            if (successful) {
+                                successful = false
+                                throw e
                             }
-                        }
-                        if (interrupted) {
-                            Thread.currentThread().interrupt()
+                            e.printStackTrace()
+                        } finally {
+                            if (!successful) {
+                                try {
+                                    client.rm(target.remotePath)
+                                } catch (e: IOException) {
+                                    e.printStackTrace()
+                                }
+                            }
                         }
                     }
                 }
@@ -375,8 +373,8 @@ object Client {
     // to wait behind the responses for everything that's in flight for open files.
     @Throws(ClientException::class)
     private fun getFileClient(authority: Authority): FileClient {
-        synchronized(connections) {
-            val connection = getConnection(authority)
+        val connection = getConnection(authority)
+        synchronized(connection) {
             connection.fileClient?.let {
                 if (it.client.sftpEngine.subsystem.isOpen) {
                     return it
@@ -388,10 +386,12 @@ object Client {
             }
             val client = try {
                 connection.sshClient.newSFTPClient()
-            } catch (e: IOException) {
-                // The server may not allow another session.
+            } catch (e: OpenFailException) {
+                // The server doesn't allow another session.
                 e.printStackTrace()
                 connection.client
+            } catch (e: IOException) {
+                throw ClientException(e)
             }
             val limits = try {
                 Limits.query(client.sftpEngine)
@@ -399,8 +399,8 @@ object Client {
                 e.printStackTrace()
                 Limits.DEFAULT
             }
-            return FileClient(client, limits, RequestSender(client.sftpEngine))
-                .also { connection.fileClient = it }
+            val sender = RequestSender(client.sftpEngine) { connection.sshClient.socket.closeSafe() }
+            return FileClient(client, limits, sender).also { connection.fileClient = it }
         }
     }
 

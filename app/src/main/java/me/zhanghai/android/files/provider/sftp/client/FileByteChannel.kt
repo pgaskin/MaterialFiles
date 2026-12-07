@@ -44,22 +44,28 @@ class FileByteChannel(
 
     private var position = 0L
 
-    // Chunks at or after the position, contiguous and ordered by offset. When not empty, the first
-    // one contains the position.
+    // Contiguous and ordered by offset. The chunks before readIndex are behind the position, kept
+    // so that a short backward seek doesn't need a round trip. The chunk at readIndex, if any,
+    // contains the position.
     private val readChunks = ArrayDeque<ReadChunk>()
-
-    // Chunks right before readChunks, kept so that a short backward seek doesn't need a round trip.
-    private val readBackChunks = ArrayDeque<ReadChunk>()
+    private var readIndex = 0
 
     private var readLength = limits.readLength
 
     // Requests can't be cancelled, so a seek has to wait for everything in flight to arrive before
     // it gets the data it actually wants. Hence the bytes in flight are limited to what the
-    // connection delivers in READ_IN_FLIGHT_MILLIS.
+    // connection delivers in READ_IN_FLIGHT_MILLIS, or in two round trips if that's longer. With
+    // less than a round trip in flight the connection would sit idle part of the time, and the
+    // measured rate would only be that of our own requests.
     private var readRate = 0L
     private var readRateBytes = 0L
     private var readRateNanos = 0L
     private var lastObserveNanos = 0L
+    private var readRoundTripNanos = 0L
+
+    // Bytes read since the chunks were last cleared. No more than this is kept in flight, so that
+    // reading a little after each seek doesn't transfer much more than that.
+    private var readSequentialSize = 0L
 
     private val pendingWrites = ArrayDeque<Promise<Response, SFTPException>>()
 
@@ -89,11 +95,10 @@ class FileByteChannel(
             val length = destination.remaining().coerceAtMost(chunk.length - chunkPosition)
             destination.put(chunk.data!!, chunk.dataOffset + chunkPosition, length)
             position += length
+            readSequentialSize += length
             if (position == chunk.end) {
-                readBackChunks.addLast(readChunks.removeFirst())
-                while (readBackChunks.first().end <= position - READ_BACK_SIZE) {
-                    readBackChunks.removeFirst()
-                }
+                ++readIndex
+                trimReads()
             }
             try {
                 sendReads()
@@ -179,8 +184,8 @@ class FileByteChannel(
                 // Ignored.
                 return@io
             }
-            seekReads(newPosition)
             position = newPosition
+            seekReads()
         }
         return this
     }
@@ -259,7 +264,7 @@ class FileByteChannel(
 
     // Parses the responses that have arrived since the last call and updates the read rate.
     @Throws(IOException::class)
-    private fun observeReads() {
+    private fun observeReads(wasAwaited: Boolean = false) {
         val nanos = System.nanoTime()
         var arrivedBytes = 0L
         var isInFlight = false
@@ -283,10 +288,18 @@ class FileByteChannel(
                 readLength = readLength.coerceAtMost(chunk.shortLength)
                     .coerceAtLeast(MIN_READ_LENGTH)
             }
-            if (chunk.length in 1 until requestedLength) {
+            if (index <= readIndex) {
+                if (chunk.length != requestedLength || chunk.exception != null) {
+                    // Nothing before the position is worth another request, so drop what is no
+                    // longer contiguous with the rest.
+                    repeat(index) { readChunks.removeFirst() }
+                    readIndex -= index
+                    index = 0
+                }
+            } else if (chunk.length in 1 until requestedLength) {
                 // Read the rest so that the chunks stay contiguous.
                 val restChunk = try {
-                    sendRead(chunk.end, requestedLength - chunk.length, chunk.length)
+                    sendRead(chunk.end, requestedLength - chunk.length, chunk.length, false)
                 } catch (e: IOException) {
                     clearReads()
                     throw e
@@ -295,8 +308,9 @@ class FileByteChannel(
             }
         }
         // A rate can only be measured while the connection is kept busy the entire time, which is
-        // known to be the case if something that was requested earlier is still in flight.
-        if (isInFlight && lastObserveNanos != 0L) {
+        // known to be the case if a response had to be waited for, or if something that was
+        // requested earlier is still in flight.
+        if ((wasAwaited || isInFlight) && lastObserveNanos != 0L) {
             readRateBytes += arrivedBytes
             readRateNanos += nanos - lastObserveNanos
             if (readRateNanos >= READ_RATE_INTERVAL_NANOS && readRateBytes > 0) {
@@ -317,8 +331,9 @@ class FileByteChannel(
     private fun awaitFirstReadChunk(): ReadChunk? {
         while (true) {
             sendReads()
-            val chunk = readChunks.first()
+            val chunk = readChunks[readIndex]
             if (!chunk.isResolved) {
+                val isAwaited = !chunk.promise.isFulfilled
                 try {
                     chunk.promise.retrieve(timeoutMillis, TimeUnit.MILLISECONDS)
                 } catch (e: SFTPException) {
@@ -328,7 +343,15 @@ class FileByteChannel(
                         throw e
                     }
                 }
-                observeReads()
+                if (isAwaited && chunk.roundTripStartNanos != 0L) {
+                    // Anything else on the connection only makes this longer, so the shortest one
+                    // is the closest.
+                    val roundTripNanos = System.nanoTime() - chunk.roundTripStartNanos
+                    if (readRoundTripNanos == 0L || roundTripNanos < readRoundTripNanos) {
+                        readRoundTripNanos = roundTripNanos
+                    }
+                }
+                observeReads(isAwaited)
             }
             chunk.exception?.let {
                 clearReads()
@@ -340,7 +363,10 @@ class FileByteChannel(
                 chunk.length == 0 -> return null
                 // Skipped by a seek before the response arrived, and then it turned out to be
                 // short.
-                position >= chunk.end -> readBackChunks.addLast(readChunks.removeFirst())
+                position >= chunk.end -> {
+                    ++readIndex
+                    trimReads()
+                }
                 else -> return chunk
             }
         }
@@ -348,35 +374,50 @@ class FileByteChannel(
 
     @Throws(IOException::class)
     private fun sendReads() {
-        val rateInFlightSize = readRate * READ_IN_FLIGHT_MILLIS / 1000
+        val inFlightMillis = (2 * readRoundTripNanos / 1_000_000)
+            .coerceAtLeast(READ_IN_FLIGHT_MILLIS.toLong())
+        val rateInFlightSize = readRate * inFlightMillis / 1000
         val length = if (readRate > 0) {
             readLength.toLong().coerceAtMost(rateInFlightSize / 2)
                 .coerceAtLeast(MIN_READ_LENGTH.toLong()).toInt()
         } else {
             readLength
         }
-        val maxInFlightSize = rateInFlightSize.coerceIn(2L * length, MAX_READ_AHEAD_SIZE)
+        val maxInFlightSize = rateInFlightSize.coerceAtMost(readSequentialSize)
+            .coerceIn(2L * length, MAX_READ_AHEAD_SIZE)
         var inFlightSize = 0L
         for (chunk in readChunks) {
             if (!chunk.isResolved) {
                 inFlightSize += chunk.length
             }
         }
-        var end = if (readChunks.isEmpty()) position else readChunks.last().end
-        while (readChunks.isEmpty()
+        var end = if (readIndex == readChunks.size) position else readChunks.last().end
+        while (readIndex == readChunks.size
             || (end - position < MAX_READ_AHEAD_SIZE && inFlightSize < maxInFlightSize)) {
-            readChunks.addLast(sendRead(end, length, 0))
-            inFlightSize += length
-            end += length
+            // A small request that is waited for with nothing else in flight takes about a round
+            // trip.
+            val isRoundTrip = readIndex == readChunks.size && inFlightSize == 0L
+            val chunk = sendRead(end, if (isRoundTrip) MIN_READ_LENGTH else length, 0, isRoundTrip)
+            readChunks.addLast(chunk)
+            inFlightSize += chunk.length
+            end = chunk.end
         }
     }
 
     @Throws(IOException::class)
-    private fun sendRead(offset: Long, length: Int, shortLength: Int): ReadChunk {
+    private fun sendRead(
+        offset: Long,
+        length: Int,
+        shortLength: Int,
+        isRoundTrip: Boolean
+    ): ReadChunk {
         val request = RemoteFileAccessor.newRequest(file, PacketType.READ)
             .putUInt64(offset)
             .putUInt32FromInt(length)
-        return ReadChunk(offset, length, shortLength, sender.request(request))
+        val roundTripStartNanos = if (isRoundTrip) System.nanoTime() else 0
+        return ReadChunk(
+            offset, length, shortLength, roundTripStartNanos, sender.request(request)
+        )
     }
 
     @Throws(IOException::class)
@@ -387,24 +428,32 @@ class FileByteChannel(
             .readFileAttributes()
             .size
 
-    private fun seekReads(newPosition: Long) {
-        val start = (readBackChunks.firstOrNull() ?: readChunks.firstOrNull())?.offset
-        val end = (readChunks.lastOrNull() ?: readBackChunks.lastOrNull())?.end
-        if (start == null || end == null || newPosition !in start until end) {
+    private fun seekReads() {
+        if (readChunks.isEmpty() || position < readChunks.first().offset
+            || position >= readChunks.last().end) {
             clearReads()
             return
         }
-        while (readChunks.isNotEmpty() && readChunks.first().end <= newPosition) {
-            readBackChunks.addLast(readChunks.removeFirst())
+        while (readIndex < readChunks.size && readChunks[readIndex].end <= position) {
+            ++readIndex
         }
-        while (readBackChunks.isNotEmpty() && readBackChunks.last().end > newPosition) {
-            readChunks.addFirst(readBackChunks.removeLast())
+        while (readIndex > 0 && readChunks[readIndex - 1].end > position) {
+            --readIndex
+        }
+        trimReads()
+    }
+
+    private fun trimReads() {
+        while (readIndex > 0 && readChunks.first().end <= position - READ_BACK_SIZE) {
+            readChunks.removeFirst()
+            --readIndex
         }
     }
 
     private fun clearReads() {
         readChunks.clear()
-        readBackChunks.clear()
+        readIndex = 0
+        readSequentialSize = 0
     }
 
     // Waits until at most maxPendingWrites writes are unacknowledged. An error from a write is
@@ -459,6 +508,8 @@ class FileByteChannel(
         var length: Int,
         // If this reads the rest of a short read, the length of that read.
         val shortLength: Int,
+        // When this was sent if it measures the round trip time, or 0.
+        val roundTripStartNanos: Long,
         val promise: Promise<Response, SFTPException>
     ) {
         var isResolved = false
@@ -484,7 +535,11 @@ class FileByteChannel(
                         length = 0
                     }
                     PacketType.DATA -> {
-                        length = response.readUInt32AsInt().coerceAtMost(length)
+                        val dataLength = response.readUInt32AsInt()
+                        if (dataLength !in 0..response.available()) {
+                            throw SFTPException("Invalid data length $dataLength")
+                        }
+                        length = dataLength.coerceAtMost(length)
                         data = response.array()
                         dataOffset = response.rpos()
                     }
