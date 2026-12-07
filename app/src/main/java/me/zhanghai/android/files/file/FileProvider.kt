@@ -186,7 +186,21 @@ class FileProvider : ContentProvider() {
             // Strict mode thread policy is passed through binder, but some apps (notably music
             // players) like to open file on their main thread.
             StrictMode::class.withoutPenaltyDeathOnNetwork {
-                path.newByteChannel(options)
+                if (StandardOpenOption.WRITE in options && !path.isLinuxPath) {
+                    // The error from a write can only be returned from that write, since we
+                    // aren't asked when the file is closed. So have writes confirmed before they
+                    // return where the file system can do that.
+                    try {
+                        path.newByteChannel(options + StandardOpenOption.DSYNC)
+                    } catch (e: IOException) {
+                        if (e.cause !is UnsupportedOperationException) {
+                            throw e
+                        }
+                        path.newByteChannel(options)
+                    }
+                } else {
+                    path.newByteChannel(options)
+                }
             }
         } catch (e: IOException) {
             throw e.toFileNotFoundException()
