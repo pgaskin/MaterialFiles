@@ -62,6 +62,10 @@ internal object ForeignCopyMove {
                     } finally {
                         try {
                             outputStream.close()
+                        } catch (e: IOException) {
+                            // A failed write may only be reported now.
+                            successful = false
+                            throw e
                         } finally {
                             if (!successful) {
                                 try {
